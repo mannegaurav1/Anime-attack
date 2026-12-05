@@ -98,10 +98,10 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: make a fist, then open your palm until 100%. Then release with two fingers: raise index + middle, hold briefly, and swipe.",
- limitless:"Purple: 1 finger (Red), 2nd finger (Blue), touch the tips until 100%. Then release with two fingers: raise index + middle, hold briefly, and swipe.",
- chidori:"Chidori: hold your open palm still until 100%. Then release with two fingers: raise index + middle, hold briefly, and swipe.",
- fireball:"Fireball: hold your open palm still until 100%. Then release with two fingers: raise index + middle, hold briefly, and swipe."
+ rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. You can also flick: pinch thumb to index, then snap it out.",
+ limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. You can also flick: pinch thumb to index, then snap it out.",
+ chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. You can also flick: pinch thumb to index, then snap it out.",
+ fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. You can also flick: pinch thumb to index, then snap it out."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
@@ -134,24 +134,48 @@ function trigger(name,p){
  statusEl.textContent=labels[name]+" — movement detected";
 }
 let stored=null, storedAt=0, aim=[], armed=false, lastTwo=0, heldR=40;
-function clearStored(){stored=null;aim=[];armed=false;charge=0}
+function clearStored(){stored=null;aim=[];armed=false;flickAt=0;charge=0}
 function fingerUp(lm,i){return pdist(lm[i],lm[0])>pdist(lm[i-2],lm[0])*1.15}
 function twoFingers(lm){return fingerUp(lm,8)&&fingerUp(lm,12)&&!fingerUp(lm,16)&&!fingerUp(lm,20)}
-// A stored attack waits until two fingers are held briefly, then swiped.
+// After locking, each attack has its own release, and a finger flick works for all.
+let flickAt=0, aimDir=null;
+const HOW={rasengan:"slam your palm forward",chidori:"lunge or slash",fireball:"hold the two-finger seal",limitless:"point one finger and swing"};
+// Screen direction a finger points, or null when it points at the camera (too foreshortened).
+function pointing(lm,base,tip){
+ const a=toScreen(lm[base]),b=toScreen(lm[tip]),w=toScreen(lm[0]),m=toScreen(lm[9]);
+ const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y);
+ return n>Math.hypot(m.x-w.x,m.y-w.y)*.35?{x:x/n,y:y/n}:null;
+}
+// An upright hand means "straight ahead"; tilt it to aim anywhere else.
+const tilted=d=>d&&d.y>-.9?d:null;
 function storedStep(lm){
- const now=performance.now();
- if(!twoFingers(lm)){
-   if(now-lastTwo>150){aim=[];armed=false;statusEl.textContent="Attack stored! Raise only index + middle fingers to release."}
-   return;
+ const now=performance.now(),size=pdist(lm[0],lm[9]),palm=toScreen(palmCenter(lm));
+ const pinch=pdist(lm[4],lm[8])/size;
+ aim.push({t:now,x:palm.x,y:palm.y,size});
+ while(now-aim[0].t>320)aim.shift();
+ const old=aim[0],dx=palm.x-old.x,dy=palm.y-old.y,moved=Math.hypot(dx,dy),unit=Math.min(innerWidth,innerHeight);
+ const shrink=size/old.size,swipe=moved>unit*.07?{x:dx/moved,y:dy/moved}:null;
+ const index=fingerUp(lm,8),middle=fingerUp(lm,12),ring=fingerUp(lm,16),pinky=fingerUp(lm,20);
+ aimDir=pointing(lm,5,8);
+ statusEl.textContent="LOCKED! "+HOW[stored]+", or pinch and flick.";
+ if(now-storedAt<700){aim=aim.slice(-1);return}
+ // Flick: thumb and index pinched, then snapped apart quickly.
+ if(pinch<.3&&(middle||ring||index)){flickAt=now;statusEl.textContent="Flick ready… snap your index finger out!";return}
+ if(flickAt&&now-flickAt<260){if(pinch>.75&&index)return release(aimDir,lm);return}
+ flickAt=0;
+ if(stored==="rasengan"){
+   if(index&&middle&&ring&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
+ }else if(stored==="chidori"){
+   if(index&&middle&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
+ }else if(stored==="fireball"){
+   if(index&&middle&&!ring&&!pinky&&moved<unit*.06&&Math.abs(shrink-1)<.1){
+     armed=armed||now;statusEl.textContent="Inhale… "+Math.min(100,Math.round((now-armed)/6))+"%";
+     if(now-armed>600)return release(tilted(pointing(lm,5,12)),lm);
+   }else armed=0;
+ }else if(index&&!middle&&!ring&&!pinky){
+   if(swipe&&moved>unit*.17)return release(swipe,lm);
+   if(shrink<.84)return release(tilted(aimDir),lm);
  }
- lastTwo=now;
- const a=toScreen(lm[8]),b=toScreen(lm[12]);
- aim.push({t:now,x:(a.x+b.x)/2,y:(a.y+b.y)/2});
- while(now-aim[0].t>300)aim.shift();
- const dx=aim[aim.length-1].x-aim[0].x,dy=aim[aim.length-1].y-aim[0].y,moved=Math.hypot(dx,dy),unit=Math.min(innerWidth,innerHeight);
- if(armed&&aim.length>=3&&moved>unit*.18)return release(dx/moved,dy/moved,lm);
- if(!armed)armed=now-storedAt>500&&now-aim[0].t>180&&moved<unit*.07;
- statusEl.textContent=armed?"Armed! Swipe where you want to fire.":"Hold your two fingers still…";
 }
 let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null, armedUntil=0, fistTime=0, stage=0;
 function resetGesture(){armedUntil=fistTime=stage=0;history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
@@ -191,18 +215,19 @@ function analyze(lm){
      if(charge>=1)readyUntil=now+3500;
    }else if(!ready)charge=0;
  }
- if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;lastTwo=0;statusEl.textContent="100%! Attack stored. Release with two fingers.";return}
+ if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;flickAt=0;statusEl.textContent="100%! LOCKED: "+HOW[selected]+", or flick.";return}
  if(selected==="limitless")statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
  else statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected];
 }
-// (dx,dy) is the swipe direction on screen. The attack always travels away from the camera.
-function release(dx,dy,lm){
+// dir is a unit vector on screen at any angle, or null for straight ahead.
+// The attack always travels away from the camera.
+function release(dir,lm){
  const vw=video.videoWidth,vh=video.videoHeight,k=Math.max(innerWidth/vw,innerHeight/vh),palm=palmCenter(lm);
  const norm=(x,y)=>({x:.5+(x-innerWidth/2)/(vw*k)*(facing==="user"?-1:1),y:.5+(y-innerHeight/2)/(vh*k)});
- const from=smooth||toScreen(palm),reach=Math.min(innerWidth,innerHeight)*.36;
- const z=Math.max(.35,toWorld(palm.x,palm.y,pdist(lm[0],lm[9]),vw,vh).z),n=norm(from.x,from.y),t=norm(from.x+dx*reach,from.y+dy*reach),f=focal(vw,vh);
+ const from=smooth||toScreen(palm),reach=dir?Math.min(innerWidth,innerHeight)*.75:0;
+ const z=Math.max(.45,toWorld(palm.x,palm.y,pdist(lm[0],lm[9]),vw,vh).z),n=norm(from.x,from.y),t=norm(from.x+(dir?dir.x:0)*reach,from.y+(dir?dir.y:0)*reach);
  const name=stored==="limitless"?"purple":stored;
- motion={p:{x:(n.x-.5)*vw*z/f,y:(n.y-.5)*vh*z/f,z},v:aimVelocity(name,t.x,t.y,vw,vh),r:heldR};
+ motion={p:{x:(n.x-.5)*vw*z/focal(vw,vh),y:(n.y-.5)*vh*z/focal(vw,vh),z},v:aimVelocity(name,t.x,t.y,vw,vh),r:heldR};
  clearStored();resetGesture();trigger(name,palm);
 }
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
@@ -251,7 +276,7 @@ function loop(){
    }else{
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
-     if(stored){aim=[];armed=false;statusEl.textContent="Attack stored. Show your hand to release it."}
+     if(stored){aim=[];armed=false;flickAt=0;statusEl.textContent="Attack locked. Show your hand to release it."}
      else if(performance.now()-lostAt>500)resetGesture();
    }
  }
@@ -307,6 +332,51 @@ function orb(type,x,y,r,t){
    if(n==="purple")for(let i=0;i<5;i++){const a=Math.random()*7;bolt(x,y,x+Math.cos(a)*r*2,y+Math.sin(a)*r*2,r*.5,.8)}
  }
 }
+// Aftermath is simulated in metres and projected, so its size follows distance.
+const LINGER=3200, BLAST={rasengan:1.1,chidori:.9,fireball:1.4,purple:2};
+function explode(q){
+ q.debris=Array.from({length:46},()=>{const a=Math.random()*7,u=Math.random()*2-1,c=Math.sqrt(1-u*u),v=1.5+Math.random()*3.5;
+   return {p:{...q.p},v:{x:Math.cos(a)*c*v,y:u*v-1.2,z:Math.sin(a)*c*v*.5},size:.012+Math.random()*.03}});
+ q.smoke=Array.from({length:16},()=>({x:(Math.random()-.5),y:(Math.random()-.5)*.6,s:.35+Math.random()*.4,rise:.15+Math.random()*.35}));
+ q.arcs=Array.from({length:9},()=>Math.random()*7);
+}
+function aftermath(q,o,now,f){
+ const t=(now-q.hit)/1000,life=t*1000/LINGER,full=Math.min(BLAST[q.type]*o.k,Math.max(innerWidth,innerHeight)*.75);
+ const grow=1-Math.exp(-t*7),fire=Math.max(0,1-t/1.1),c=COLORS[q.type];
+ ctx.save();
+ // smoke darkens the scene, so it uses normal blending
+ ctx.globalCompositeOperation="source-over";
+ const tint=q.type==="fireball"?"35,28,25":q.type==="purple"?"30,10,48":"120,140,165";
+ for(const m of q.smoke){
+   const x=o.x+m.x*full*(.7+t*.3),y=o.y+m.y*full-m.rise*t*full*.5,r=full*m.s*(.35+t*.28);
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${tint},${.34*Math.min(1,t*3)*(1-life)})`);g.addColorStop(1,`rgba(${tint},0)`);
+   ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+ }
+ ctx.globalCompositeOperation="lighter";
+ // flattened ground shockwave and fading glow
+ ctx.strokeStyle=c[1];
+ for(const d of [0,.18]){const k=Math.max(0,t-d)/.9;if(k>0&&k<1){ctx.globalAlpha=1-k;ctx.lineWidth=9*(1-k)+1;ctx.beginPath();ctx.ellipse(o.x,o.y+full*.35,full*1.7*Math.sqrt(k),full*.45*Math.sqrt(k),0,0,7);ctx.stroke()}}
+ ctx.globalAlpha=1;
+ if(fire>0){
+   glow(o.x,o.y,full*(.5+grow),q.type,fire);
+   ctx.globalAlpha=fire;orb(q.type,o.x,o.y,full*.5*grow,now);
+   if(q.type==="rasengan")for(let i=0;i<10;i++){ctx.strokeStyle="rgba(210,250,255,.8)";ctx.lineWidth=2;const a=t*9+i*.63;ctx.beginPath();ctx.ellipse(o.x,o.y,full*grow,full*grow*(.15+i*.08),a,a,a+2.2);ctx.stroke()}
+   ctx.globalAlpha=1;
+ }
+ if(q.type==="purple"&&t<1.3){ctx.globalCompositeOperation="source-over";ctx.fillStyle=`rgba(8,0,16,${.9*(1-t/1.3)})`;ctx.beginPath();ctx.arc(o.x,o.y,full*.38*grow,0,7);ctx.fill();ctx.globalCompositeOperation="lighter";ctx.strokeStyle="#f0d4ff";ctx.lineWidth=4*(1-t/1.3);ctx.stroke()}
+ if((q.type==="chidori"||q.type==="purple")&&t<2&&Math.random()<1-t/2.2)for(const a of q.arcs.slice(0,5))bolt(o.x,o.y,o.x+Math.cos(a+t)*full*1.2,o.y+Math.sin(a+t)*full*.8,full*.3,1.1);
+ // debris and embers fall under gravity and bounce on the floor
+ const vw=video.videoWidth||480,vh=video.videoHeight||640,cover=Math.max(innerWidth/vw,innerHeight/vh),dt=f/60;
+ for(const d of q.debris){
+   d.v.y+=9.81*(q.type==="fireball"?.35:.6)*dt;for(const k of ["x","y","z"]){d.v[k]*=Math.pow(.985,f);d.p[k]+=d.v[k]*dt}
+   if(d.p.y>FLOOR){d.p.y=FLOOR;d.v.y*=-.35;d.v.x*=.6;d.v.z*=.6}
+   if(d.p.z<.4)continue;
+   const a=project(d.p,vw,vh),m=toScreen(a),rad=Math.max(1,Math.min(7,d.size*a.scale*cover));
+   const e=project({x:d.p.x-d.v.x*.04,y:d.p.y-d.v.y*.04,z:Math.max(.4,d.p.z-d.v.z*.04)},vw,vh),n=toScreen(e);
+   ctx.globalAlpha=Math.max(0,1-life);ctx.strokeStyle=c[1];ctx.lineWidth=rad;ctx.beginPath();ctx.moveTo(n.x,n.y);ctx.lineTo(m.x,m.y);ctx.stroke();
+ }
+ ctx.restore();
+}
 function spark(x,y,type,speed,n){
  for(let i=0;i<n&&particles.length<260;i++){const a=Math.random()*7,v=speed*(.3+Math.random());particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:20+Math.random()*30,max:50,size:1+Math.random()*3,type})}
 }
@@ -323,11 +393,15 @@ function drawEffects(){
    const t=toScreen(handPoint),a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]);
    smooth=smooth?{x:smooth.x+(t.x-smooth.x)*.4,y:smooth.y+(t.y-smooth.y)*.4}:t;
    const base=Math.max(18,Math.min(70,Math.hypot(a.x-m.x,a.y-m.y)*.45)),r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
- if(stored){
-     const two=twoFingers(lastLandmarks),i=toScreen(lastLandmarks[8]),j=toScreen(lastLandmarks[12]);
-     smooth=two?{x:(i.x+j.x)/2,y:(i.y+j.y)/2-base*.8}:smooth;
+   if(stored){
+     const tip=toScreen(lastLandmarks[8]);
+     const want=stored==="limitless"||stored==="fireball"?{x:tip.x,y:tip.y-base*.9}:t;
+     smooth={x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
      heldR=base*1.15;orb(stored,smooth.x,smooth.y,heldR,now);
-     ctx.strokeStyle=armed?"#ffffff":COLORS[stored][1];ctx.lineWidth=armed?6:3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
+     ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
+     if(aimDir){const ex=smooth.x+aimDir.x*heldR*3,ey=smooth.y+aimDir.y*heldR*3,an=Math.atan2(aimDir.y,aimDir.x);
+       ctx.beginPath();ctx.moveTo(smooth.x+aimDir.x*heldR*2,smooth.y+aimDir.y*heldR*2);ctx.lineTo(ex,ey);
+       for(const q of [2.6,-2.6]){ctx.moveTo(ex,ey);ctx.lineTo(ex+Math.cos(an+q)*14,ey+Math.sin(an+q)*14)}ctx.stroke()}
    }else if(selected==="limitless"){
      const i=toScreen(lastLandmarks[8]),j=toScreen(lastLandmarks[12]);
      if(stage===1||stage===2)orb("red",i.x,i.y-12,base*.55,now);
@@ -351,13 +425,14 @@ function drawEffects(){
    const body={type:attackType,p:{...motion.p},v:{...motion.v},age:0,trail:[],hit:0,r0:motion.r,z0:motion.p.z};
    shots.push(body);shake=7;const o=screen(body.p);spark(o.x,o.y,attackType,3,18);
  }
- shots=shots.filter(q=>!q.hit||now-q.hit<900);
+ shots=shots.filter(q=>!q.hit||now-q.hit<LINGER);
  // Fade the controls while an attack is in flight so the whole path is visible.
- document.querySelector(".panel").style.opacity=shots.length?".2":"1";
+ document.querySelector(".panel").style.opacity=shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
  for(const q of shots){
    if(!q.hit){
      q.trail.push({...q.p});if(q.trail.length>16)q.trail.shift();
-     if(step(q,q.type,f/60)){q.hit=now;q.p.y=Math.min(q.p.y,FLOOR);const o=screen(q.p);spark(o.x,o.y,q.type,3,30);shake=9}
+     if(step(q,q.type,f/60)){q.hit=now;q.p.y=Math.min(q.p.y,FLOOR);explode(q);shake=q.type==="purple"?20:13;
+       flash.style.transition="none";flash.style.opacity=".35";setTimeout(()=>{flash.style.transition="opacity .5s";flash.style.opacity="0"},60)}
    }
    const o=screen(q.p),r=Math.max(4,q.r0*q.z0/q.p.z);
    if(!q.hit){
@@ -365,13 +440,7 @@ function drawEffects(){
      if(q.type==="chidori")for(let i=0;i<5;i++)bolt(o.x,o.y,o.x+(Math.random()-.5)*r*6,o.y+(Math.random()-.5)*r*6,r,1.2);
      orb(q.type,o.x,o.y,r,now);spark(o.x,o.y,q.type,2,2);
    }else{
-     // Blast: radius grows quickly then slows, and shrinks on screen with distance.
-     const k=(now-q.hit)/900,size=Math.min(w*.22,r*3+25)*Math.pow(k,.4);
-     ctx.globalAlpha=1-k;
-     for(let i=0;i<3;i++){ctx.strokeStyle=COLORS[q.type][1];ctx.lineWidth=7*(1-k)+1;ctx.beginPath();ctx.arc(o.x,o.y,size*(1-i*.27),0,7);ctx.stroke()}
-     orb(q.type,o.x,o.y,size*.45,now);
-     if(q.type==="chidori"||q.type==="purple")for(let i=0;i<8;i++){const an=Math.random()*7;bolt(o.x,o.y,o.x+Math.cos(an)*size*1.3,o.y+Math.sin(an)*size*1.3,size*.3,1.2)}
-     ctx.globalAlpha=1;
+     aftermath(q,o,now,f);
    }
  }
  for(let i=particles.length-1;i>=0;i--){

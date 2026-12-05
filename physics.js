@@ -2,12 +2,12 @@
 export const G = 9.81;
 // gravity: fraction of G felt (energy attacks fly flatter than a real ball). drag: k in a = -k|v|v (1/m).
 export const PROPS = {
-  rasengan: {radius: .16, gravity: .05, drag: .030, speed: 7},
-  chidori:  {radius: .13, gravity: .02, drag: .015, speed: 11},
-  fireball: {radius: .20, gravity: .10, drag: .060, speed: 7},
-  purple:   {radius: .32, gravity: 0,   drag: .004, speed: 8},
+  rasengan: {radius: .16, gravity: .05, drag: .030, speed: 4.2},
+  chidori:  {radius: .13, gravity: .02, drag: .015, speed: 6},
+  fireball: {radius: .20, gravity: .10, drag: .060, speed: 3.8},
+  purple:   {radius: .32, gravity: 0,   drag: .004, speed: 3.4},
 };
-export const FLOOR = 1.3, FAR = 14, MAX_TIME = 3;
+export const FLOOR = 1.3, FAR = 4.8, MAX_TIME = 2;
 const PALM = .09; // wrist to middle-finger knuckle
 
 // Pinhole camera: focal length in video pixels, assuming about 65 degrees across the long side.
