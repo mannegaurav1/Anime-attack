@@ -10,9 +10,10 @@
 body{margin:0;background:#050914;color:#eef7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
 #stage{touch-action:none;user-select:none;position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
 video,canvas{position:absolute;width:100%;height:100%;object-fit:cover}
-video{opacity:.9;transform:scaleX(-1)}
+video{opacity:1;transform:scaleX(-1)}
 video.rear{transform:none}
-#fx{pointer-events:none}
+#fx,#light,#warp{pointer-events:none}
+#light{mix-blend-mode:overlay}
 #hud{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:14px;pointer-events:none}
 header,.bottom,.panel{pointer-events:auto}
 header{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -42,6 +43,8 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
 <body>
 <div id="stage">
   <video id="cam" autoplay playsinline muted></video>
+  <canvas id="warp"></canvas>
+  <canvas id="light"></canvas>
   <canvas id="fx"></canvas>
   <div id="flash"></div>
   <div id="hud">
@@ -98,10 +101,10 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. Or touch and drag on the screen to aim, and lift to fire there.",
- limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. Or touch and drag on the screen to aim, and lift to fire there.",
- chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. Or touch and drag on the screen to aim, and lift to fire there.",
- fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. Or touch and drag on the screen to aim, and lift to fire there."
+ rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
+ limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
+ chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
+ fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
@@ -134,11 +137,11 @@ function trigger(name,p){
  statusEl.textContent=labels[name]+" — movement detected";
 }
 let stored=null, storedAt=0, aim=[], armed=false, lastTwo=0, heldR=40;
-function clearStored(){stored=null;aim=[];armed=false;aimAt=null;charge=0}
+function clearStored(){stored=null;aim=[];armed=false;aimAt=null;pin=null;charge=0}
 function fingerUp(lm,i){return pdist(lm[i],lm[0])>pdist(lm[i-2],lm[0])*1.15}
 function twoFingers(lm){return fingerUp(lm,8)&&fingerUp(lm,12)&&!fingerUp(lm,16)&&!fingerUp(lm,20)}
 // After locking, each attack has its own release, and touch aiming works for all.
-let aimDir=null, aimAt=null, held=null;
+let pin=null, aimDir=null, aimAt=null, held=null;
 const HOW={rasengan:"slam your palm forward",chidori:"lunge or slash",fireball:"hold the two-finger seal",limitless:"point one finger and swing"};
 // Screen direction a finger points, or null when it points at the camera (too foreshortened).
 function pointing(lm,base,tip){
@@ -150,13 +153,33 @@ function pointing(lm,base,tip){
 const tilted=d=>d&&d.y>-.9?d:null;
 function storedStep(lm){
  const now=performance.now(),size=pdist(lm[0],lm[9]),palm=toScreen(palmCenter(lm));
+ // Pinch grab: the pinch point is the anchor, dragging sets the angle, letting go fires.
+ const gap=pdist(lm[4],lm[8])/size,others=[12,16,20].filter(i=>fingerUp(lm,i)).length;
+ const t4=toScreen(lm[4]),t8=toScreen(lm[8]),grip={x:(t4.x+t8.x)/2,y:(t4.y+t8.y)/2};
+ if(!pin&&gap<.3&&others>=2&&now-storedAt>700)pin={anchor:grip,trail:[],at:grip,open:0};
+ if(pin){
+   aim=[];armed=false;
+   if(gap<.55){
+     pin.open=0;pin.trail.push({t:now,...grip});while(now-pin.trail[0].t>500)pin.trail.shift();
+     const dx=grip.x-pin.anchor.x,dy=grip.y-pin.anchor.y,dead=Math.hypot(dx,dy)<Math.min(innerWidth,innerHeight)*.035;
+     const to=dead?pin.anchor:{x:Math.max(0,Math.min(innerWidth,pin.anchor.x+dx*3)),y:Math.max(0,Math.min(innerHeight,pin.anchor.y+dy*3))};
+     pin.at={x:pin.at.x+(to.x-pin.at.x)*.5,y:pin.at.y+(to.y-pin.at.y)*.5};
+     pin.trail[pin.trail.length-1].aim=pin.at;
+     statusEl.textContent="Aiming… drag any direction, then open your pinch.";
+   }else if(++pin.open>=2){
+     // use the aim from just before the fingers started to open
+     const good=pin.trail.filter(q=>now-q.t>130).pop()||pin.trail[pin.trail.length-1];
+     fireAt(good.aim);
+   }
+   return;
+ }
  aim.push({t:now,x:palm.x,y:palm.y,size});
  while(now-aim[0].t>320)aim.shift();
  const old=aim[0],dx=palm.x-old.x,dy=palm.y-old.y,moved=Math.hypot(dx,dy),unit=Math.min(innerWidth,innerHeight);
  const shrink=size/old.size,swipe=moved>unit*.07?{x:dx/moved,y:dy/moved}:null;
  const index=fingerUp(lm,8),middle=fingerUp(lm,12),ring=fingerUp(lm,16),pinky=fingerUp(lm,20);
  aimDir=pointing(lm,5,8);
- statusEl.textContent="LOCKED! Touch the screen to aim, or "+HOW[stored]+".";
+ statusEl.textContent="LOCKED! Pinch and drag to aim, or "+HOW[stored]+".";
  if(now-storedAt<700){aim=aim.slice(-1);return}
  if(stored==="rasengan"){
    if(index&&middle&&ring&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
@@ -210,7 +233,7 @@ function analyze(lm){
      if(charge>=1)readyUntil=now+3500;
    }else if(!ready)charge=0;
  }
- if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;statusEl.textContent="100%! LOCKED: touch the screen to aim, or "+HOW[selected]+".";return}
+ if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;statusEl.textContent="100%! LOCKED: pinch and drag to aim, or "+HOW[selected]+".";return}
  if(selected==="limitless")statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
  else statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected];
 }
@@ -245,12 +268,13 @@ addEventListener("pointerup",e=>{if(aimAt&&e.pointerId===aimAt.id){aimAt=null;fi
 addEventListener("pointercancel",()=>aimAt=null);
 // Reticle plus the predicted path, computed with the same physics as the real shot.
 function drawAim(){
- if(!stored||!aimAt)return;
- const m=aimedShot(aimAt),vw=video.videoWidth||480,vh=video.videoHeight||640,body={p:{...m.p},v:{...m.v},age:0,aimed:true};
+ const mark=aimAt||pin?.at;
+ if(!stored||!mark)return;
+ const m=aimedShot(mark),vw=video.videoWidth||480,vh=video.videoHeight||640,body={p:{...m.p},v:{...m.v},age:0,aimed:true};
  ctx.fillStyle="#fff";
  for(let n=0;n<70;n++){const end=step(body,nameOf(stored),.05),q=toScreen(project(body.p,vw,vh));ctx.beginPath();ctx.arc(q.x,q.y,2.5,0,7);ctx.fill();if(end)break}
- ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(aimAt.x,aimAt.y,22,0,7);
- for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){ctx.moveTo(aimAt.x+x*14,aimAt.y+y*14);ctx.lineTo(aimAt.x+x*34,aimAt.y+y*34)}ctx.stroke();
+ ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(mark.x,mark.y,22,0,7);
+ for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){ctx.moveTo(mark.x+x*14,mark.y+y*14);ctx.lineTo(mark.x+x*34,mark.y+y*34)}ctx.stroke();
 }
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
 function say(m){statusEl.textContent=m;$("startMsg").textContent=m}
@@ -298,7 +322,7 @@ function loop(){
    }else{
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
-     if(stored){aim=[];armed=false;statusEl.textContent="Attack locked. Show your hand to release it."}
+     if(stored){aim=[];armed=false;pin=null;statusEl.textContent="Attack locked. Show your hand to release it."}
      else if(performance.now()-lostAt>500)resetGesture();
    }
  }
@@ -338,7 +362,61 @@ function sprite(name,x,y,r,t,spin){
  for(const [k,al] of [[i,1-mix],[(i+1)%16,mix]]){ctx.globalAlpha=base*al;ctx.drawImage(im,k%4*c,Math.floor(k/4)*c,c,c,-d/2,-d/2,d,d)}
  ctx.restore();ctx.globalAlpha=base;
 }
+// Camera blending. Lights are painted in "overlay" mode, so they brighten and tint the
+// real surfaces in the picture; lenses bend the live camera image like heat or pressure.
+const lightCanvas=document.querySelector("#light"),lit=lightCanvas.getContext("2d");
+const probe=document.createElement("canvas");probe.width=probe.height=16;
+const probeCtx=probe.getContext("2d",{willReadFrequently:true});
+let lights=[],lenses=[],scorch=[],ambient=.5,probed=0,exposure=1;
+function readRoom(now){
+ if(now-probed<400||video.readyState<2)return;probed=now;
+ probeCtx.drawImage(video,0,0,16,16);const d=probeCtx.getImageData(0,0,16,16).data;let sum=0;
+ for(let i=0;i<d.length;i+=4)sum+=d[i]*.21+d[i+1]*.72+d[i+2]*.07;
+ ambient+=(sum/256/255-ambient)*.5;
+}
+function drawLights(now){
+ const w=innerWidth,h=innerHeight;
+ if(lightCanvas.width!==Math.round(w/2)||lightCanvas.height!==Math.round(h/2)){lightCanvas.width=Math.round(w/2);lightCanvas.height=Math.round(h/2)}
+ lit.setTransform(.5,0,0,.5,0,0);lit.clearRect(0,0,w,h);
+ const spot=(x,y,r,rgb,a,squash=1)=>{lit.save();lit.translate(x,y);lit.scale(1,squash);const g=lit.createRadialGradient(0,0,0,0,0,r);g.addColorStop(0,`rgba(${rgb},${a})`);g.addColorStop(.5,`rgba(${rgb},${a*.5})`);g.addColorStop(1,`rgba(${rgb},0)`);lit.fillStyle=g;lit.beginPath();lit.arc(0,0,r,0,7);lit.fill();lit.restore()};
+ scorch=scorch.filter(m=>now-m.t<9000);
+ for(const m of scorch)spot(m.x,m.y,m.r,"0,0,0",.85*Math.min(1,(9000-(now-m.t))/3000),.4);
+ let power=0;
+ for(const l of lights.slice(-8)){
+   const c=COLORS[l.type][1],rgb=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)).join(",");
+   const flicker=l.type==="chidori"?.65+Math.random()*.35:l.type==="fireball"?.85+Math.random()*.15:1;
+   spot(l.x,l.y,l.r*6,rgb,.9*flicker*l.a);spot(l.x,l.y+l.r*2.6,l.r*5,rgb,.7*flicker*l.a,.35);
+   power=Math.max(power,Math.min(1,l.r*l.a/90));
+ }
+ // The "camera" stops down next to a bright source, more in a dark room.
+ exposure+=(1-power*(ambient<.35?.4:.28)-exposure)*.15;
+ video.style.filter=`brightness(${exposure.toFixed(3)})`;
+}
+// Bent copies of the picture sit under the light layer, so they are lit like the rest.
+const warpCanvas=document.querySelector("#warp"),warp=warpCanvas.getContext("2d");
+function drawVideo(ctx){
+ const w=innerWidth,h=innerHeight,vw=video.videoWidth,vh=video.videoHeight,k=Math.max(w/vw,h/vh);
+ ctx.save();if(facing==="user"){ctx.translate(w,0);ctx.scale(-1,1)}
+ ctx.drawImage(video,(w-vw*k)/2,(h-vh*k)/2,vw*k,vh*k);ctx.restore();
+}
+function drawLenses(now){
+ const w=innerWidth,h=innerHeight;
+ if(warpCanvas.width!==w||warpCanvas.height!==h){warpCanvas.width=w;warpCanvas.height=h}
+ warp.clearRect(0,0,w,h);
+ if(video.readyState<2||!video.videoWidth)return;
+ for(const l of lenses.slice(-3)){
+   const R=l.r*2.1;
+   for(let i=0;i<3;i++){
+     const inner=R*(.35+i*.22),outer=inner+R*.22,z=1+l.s*(1-i/3)*(1+.35*Math.sin(now/70+i*1.8));
+     warp.save();warp.beginPath();warp.arc(l.x,l.y,outer,0,7);warp.arc(l.x,l.y,inner,0,7,true);warp.clip();
+     warp.globalAlpha=[.95,.7,.4][i];warp.filter="none";
+     warp.translate(l.x,l.y);warp.scale(z,z);warp.translate(-l.x,-l.y);drawVideo(warp);warp.restore();
+   }
+ }
+ warpCanvas.style.filter=video.style.filter;
+}
 function orb(type,x,y,r,t){
+ if(r>6&&ctx.globalAlpha>.05){lights.push({type,x,y,r,a:ctx.globalAlpha});if(r>14&&!lenses.some(l=>Math.hypot(l.x-x,l.y-y)<r))lenses.push({x,y,r,s:.09*ctx.globalAlpha})}
  if(type==="rasengan"){
    sprite("rasengan",x,y,r,t,t/260);sprite("rasengan",x,y,r*.72,t+500,-t/170);
    for(let i=0;i<7;i++){const a=t/(90+i*9)+i*1.7;ctx.strokeStyle="rgba(190,245,255,.6)";ctx.lineWidth=1+i%2;ctx.beginPath();ctx.ellipse(x,y,r*1.05,r*(.2+i%4*.2),a*.6+i,a,a+2.6);ctx.stroke()}
@@ -365,13 +443,16 @@ function explode(q){
 function aftermath(q,o,now,f){
  const t=(now-q.hit)/1000,life=t*1000/LINGER,full=Math.min(BLAST[q.type]*o.k,Math.min(innerWidth,innerHeight)*.55);
  const grow=1-Math.exp(-t*4.5),fire=Math.max(0,1-t/1.1),c=COLORS[q.type];
+ if(!q.marked){q.marked=true;scorch.push({x:o.x,y:o.y+full*.35,r:full*1.1,t:now})}
+ // pressure wave bending the real background
+ if(t<.8)lenses.push({x:o.x,y:o.y,r:full*(.25+t*.9),s:.16*(1-t/.8)});
  ctx.save();
  // smoke darkens the scene, so it uses normal blending
  ctx.globalCompositeOperation="source-over";
  const tint=q.type==="fireball"?"35,28,25":q.type==="purple"?"30,10,48":"120,140,165";
  for(const m of q.smoke){
    const x=o.x+m.x*full*(.7+t*.3),y=o.y+m.y*full-m.rise*t*full*.5,r=full*m.s*(.35+t*.28);
-   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${tint},${.34*Math.min(1,t*3)*(1-life)})`);g.addColorStop(1,`rgba(${tint},0)`);
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${tint},${(.26+ambient*.22)*Math.min(1,t*3)*(1-life)})`);g.addColorStop(1,`rgba(${tint},0)`);
    ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
  }
  ctx.globalCompositeOperation="lighter";
@@ -406,8 +487,9 @@ let sized=0,smooth=null,prevDraw=0,fired=null;
 function drawEffects(){
  const w=innerWidth,h=innerHeight,now=performance.now(),f=Math.min((now-(prevDraw||now))/16.7,3);prevDraw=now;
  ctx.clearRect(0,0,w,h);
+ readRoom(now);drawLights(now);drawLenses(now);lights=[];lenses=[];
  const sx=shake*(Math.random()-.5),sy=shake*(Math.random()-.5);shake*=Math.pow(.9,f);
- video.style.translate=`${sx}px ${sy}px`;
+ video.style.translate=warpCanvas.style.translate=`${sx}px ${sy}px`;
  ctx.save();ctx.translate(sx,sy);ctx.lineCap=ctx.lineJoin="round";
  if(lastLandmarks){ctx.globalAlpha=.25;drawLandmarks(lastLandmarks);ctx.globalAlpha=1}
  ctx.globalCompositeOperation="lighter";
@@ -419,12 +501,12 @@ function drawEffects(){
    if(stored){
      const tip=toScreen(lastLandmarks[8]);
      const want=stored==="limitless"||stored==="fireball"?{x:tip.x,y:tip.y-base*.9}:t;
-     smooth={x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
+     smooth=pin?{...pin.anchor}:{x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
      heldR=base;orb(stored,smooth.x,smooth.y,heldR,now);
      const palm=palmCenter(lastLandmarks),vw=video.videoWidth||480,vh=video.videoHeight||640;
      held={x:smooth.x,y:smooth.y,r:heldR,z:Math.max(.45,toWorld(palm.x,palm.y,pdist(lastLandmarks[0],lastLandmarks[9]),vw,vh).z)};
      ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
-     if(aimDir){const ex=smooth.x+aimDir.x*heldR*3,ey=smooth.y+aimDir.y*heldR*3,an=Math.atan2(aimDir.y,aimDir.x);
+     if(aimDir&&!pin){const ex=smooth.x+aimDir.x*heldR*3,ey=smooth.y+aimDir.y*heldR*3,an=Math.atan2(aimDir.y,aimDir.x);
        ctx.beginPath();ctx.moveTo(smooth.x+aimDir.x*heldR*2,smooth.y+aimDir.y*heldR*2);ctx.lineTo(ex,ey);
        for(const q of [2.6,-2.6]){ctx.moveTo(ex,ey);ctx.lineTo(ex+Math.cos(an+q)*14,ey+Math.sin(an+q)*14)}ctx.stroke()}
    }else if(selected==="limitless"){
@@ -457,7 +539,7 @@ function drawEffects(){
  }
  shots=shots.filter(q=>!q.hit||now-q.hit<LINGER);
  // Fade the controls while an attack is in flight so the whole path is visible.
- document.querySelector(".panel").style.opacity=aimAt||shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
+ document.querySelector(".panel").style.opacity=aimAt||pin||shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
  for(const q of shots){
    if(!q.hit){
      q.trail.push({...q.p});if(q.trail.length>16)q.trail.shift();
@@ -487,11 +569,11 @@ async function flipCamera(){
  try{if(running)await open(facing)}
  catch(e){facing=old;try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
  video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
- clearStored();held=null;resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
+ clearStored();held=null;scorch=[];resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
 }
 $("flipBtn").addEventListener("click",flipCamera);
 $("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
-$("resetBtn").addEventListener("click",()=>{clearStored();held=null;resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
+$("resetBtn").addEventListener("click",()=>{clearStored();held=null;scorch=[];resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
 setSelected("rasengan");
 </script>
 </body>
