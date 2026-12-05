@@ -28,17 +28,30 @@ export function aimVelocity(type, nx, ny, w, h) {
   const f = focal(w, h), s = PROPS[type].speed;
   return {x: (nx - .5) * w / f * s, y: (ny - .5) * h / f * s, z: s};
 }
+// Straight shot from p to the point seen at screen position (nx, ny) at depth FAR.
+export function aimToPoint(type, p, nx, ny, w, h) {
+  const f = focal(w, h);
+  const d = {x: (nx - .5) * w * FAR / f - p.x, y: (ny - .5) * h * FAR / f - p.y, z: FAR - p.z};
+  const k = PROPS[type].speed * 1.2 / Math.hypot(d.x, d.y, d.z);
+  return {x: d.x * k, y: d.y * k, z: d.z * k};
+}
 // Semi-implicit Euler with small fixed steps: a = gravity - k|v|v.
 export function step(body, type, dt) {
   const {gravity, drag} = PROPS[type];
   for (let left = dt; left > 1e-9; left -= 1 / 120) {
     const h = Math.min(left, 1 / 120), v = body.v, sp = Math.hypot(v.x, v.y, v.z);
     v.x -= drag * sp * v.x * h;
-    v.y += (G * gravity - drag * sp * v.y) * h;
+    v.y += (G * (body.aimed ? 0 : gravity) - drag * sp * v.y) * h;
     v.z -= drag * sp * v.z * h;
     for (const k of ["x", "y", "z"]) body.p[k] += v[k] * h;
     body.age += h;
-    if (body.p.y >= FLOOR || body.p.z >= FAR || body.age >= MAX_TIME) return true; // impact
+    // Aimed shots end exactly on the target; thrown ones can also hit the floor or time out.
+    if (body.p.z >= FAR) {
+      const back = (body.p.z - FAR) / v.z;
+      for (const k of ["x", "y", "z"]) body.p[k] -= v[k] * back;
+      return true;
+    }
+    if (!body.aimed && (body.p.y >= FLOOR || body.age >= MAX_TIME)) return true;
   }
   return false;
 }

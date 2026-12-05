@@ -7,8 +7,8 @@ android {
         applicationId "com.mannegaurav.animeattack"
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName "1.6"
+        versionCode 8
+        versionName "1.7"
     }
     // The web app at the repository root is the single source.
     sourceSets { main { assets.srcDirs = [layout.buildDirectory.dir("web").get().asFile] } }

@@ -8,7 +8,7 @@
 :root{color-scheme:dark;--cyan:#55dfff;--panel:rgba(10,16,32,.82)}
 *{box-sizing:border-box}
 body{margin:0;background:#050914;color:#eef7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
-#stage{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
+#stage{touch-action:none;user-select:none;position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
 video,canvas{position:absolute;width:100%;height:100%;object-fit:cover}
 video{opacity:.9;transform:scaleX(-1)}
 video.rear{transform:none}
@@ -86,7 +86,7 @@ addEventListener("error",e=>showError("Error: "+(e.message||"a file failed to lo
 addEventListener("unhandledrejection",e=>showError("Error: "+((e.reason&&e.reason.message)||e.reason)));
 </script>
 <script type="module">
-import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,step} from "./physics.js";
+import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,aimToPoint,step} from "./physics.js";
 let facing="user", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
 let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
@@ -98,15 +98,15 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. You can also flick: pinch thumb to index, then snap it out.",
- limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. You can also flick: pinch thumb to index, then snap it out.",
- chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. You can also flick: pinch thumb to index, then snap it out.",
- fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. You can also flick: pinch thumb to index, then snap it out."
+ rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. Or touch and drag on the screen to aim, and lift to fire there.",
+ limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. Or touch and drag on the screen to aim, and lift to fire there.",
+ chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. Or touch and drag on the screen to aim, and lift to fire there.",
+ fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. Or touch and drag on the screen to aim, and lift to fire there."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
 function setSelected(name){
- selected=name; clearStored(); if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball","limitless"].forEach(id=>$(id).classList.toggle("selected",id===name));
+ selected=name; clearStored(); held=null; if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball","limitless"].forEach(id=>$(id).classList.toggle("selected",id===name));
  attackName.textContent=name==="limitless"?"Hollow Purple":name[0].toUpperCase()+name.slice(1);
  hint.textContent=hints[name];
 }
@@ -134,11 +134,11 @@ function trigger(name,p){
  statusEl.textContent=labels[name]+" — movement detected";
 }
 let stored=null, storedAt=0, aim=[], armed=false, lastTwo=0, heldR=40;
-function clearStored(){stored=null;aim=[];armed=false;flickAt=0;charge=0}
+function clearStored(){stored=null;aim=[];armed=false;aimAt=null;charge=0}
 function fingerUp(lm,i){return pdist(lm[i],lm[0])>pdist(lm[i-2],lm[0])*1.15}
 function twoFingers(lm){return fingerUp(lm,8)&&fingerUp(lm,12)&&!fingerUp(lm,16)&&!fingerUp(lm,20)}
-// After locking, each attack has its own release, and a finger flick works for all.
-let flickAt=0, aimDir=null;
+// After locking, each attack has its own release, and touch aiming works for all.
+let aimDir=null, aimAt=null, held=null;
 const HOW={rasengan:"slam your palm forward",chidori:"lunge or slash",fireball:"hold the two-finger seal",limitless:"point one finger and swing"};
 // Screen direction a finger points, or null when it points at the camera (too foreshortened).
 function pointing(lm,base,tip){
@@ -150,19 +150,14 @@ function pointing(lm,base,tip){
 const tilted=d=>d&&d.y>-.9?d:null;
 function storedStep(lm){
  const now=performance.now(),size=pdist(lm[0],lm[9]),palm=toScreen(palmCenter(lm));
- const pinch=pdist(lm[4],lm[8])/size;
  aim.push({t:now,x:palm.x,y:palm.y,size});
  while(now-aim[0].t>320)aim.shift();
  const old=aim[0],dx=palm.x-old.x,dy=palm.y-old.y,moved=Math.hypot(dx,dy),unit=Math.min(innerWidth,innerHeight);
  const shrink=size/old.size,swipe=moved>unit*.07?{x:dx/moved,y:dy/moved}:null;
  const index=fingerUp(lm,8),middle=fingerUp(lm,12),ring=fingerUp(lm,16),pinky=fingerUp(lm,20);
  aimDir=pointing(lm,5,8);
- statusEl.textContent="LOCKED! "+HOW[stored]+", or pinch and flick.";
+ statusEl.textContent="LOCKED! Touch the screen to aim, or "+HOW[stored]+".";
  if(now-storedAt<700){aim=aim.slice(-1);return}
- // Flick: thumb and index pinched, then snapped apart quickly.
- if(pinch<.3&&(middle||ring||index)){flickAt=now;statusEl.textContent="Flick ready… snap your index finger out!";return}
- if(flickAt&&now-flickAt<260){if(pinch>.75&&index)return release(aimDir,lm);return}
- flickAt=0;
  if(stored==="rasengan"){
    if(index&&middle&&ring&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
  }else if(stored==="chidori"){
@@ -184,7 +179,7 @@ function analyze(lm){
  const p=palmCenter(lm), now=performance.now();
  const size=pdist(lm[0],lm[9]), unit=Math.max(video.videoWidth,video.videoHeight)||1;
  handPoint=p;
- if(stored){charge=1;return storedStep(lm)}
+ if(stored){charge=1;if(aimAt)return;return storedStep(lm)}
  if(now-lastTrigger<1600){resetGesture();return}
  const last=history[history.length-1], dt=last?Math.min(now-last.t,100):0;
  history.push({t:now,x:p.x,y:p.y,size,w:toWorld(p.x,p.y,size,video.videoWidth,video.videoHeight)});
@@ -215,7 +210,7 @@ function analyze(lm){
      if(charge>=1)readyUntil=now+3500;
    }else if(!ready)charge=0;
  }
- if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;flickAt=0;statusEl.textContent="100%! LOCKED: "+HOW[selected]+", or flick.";return}
+ if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;statusEl.textContent="100%! LOCKED: touch the screen to aim, or "+HOW[selected]+".";return}
  if(selected==="limitless")statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
  else statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected];
 }
@@ -229,6 +224,33 @@ function release(dir,lm){
  const name=stored==="limitless"?"purple":stored;
  motion={p:{x:(n.x-.5)*vw*z/focal(vw,vh),y:(n.y-.5)*vh*z/focal(vw,vh),z},v:aimVelocity(name,t.x,t.y,vw,vh),r:heldR};
  clearStored();resetGesture();trigger(name,palm);
+}
+// Touch aiming: the attack flies from where it is held to exactly the touched point.
+const nameOf=a=>a==="limitless"?"purple":a;
+function aimedShot(target){
+ const vw=video.videoWidth||480,vh=video.videoHeight||640,k=Math.max(innerWidth/vw,innerHeight/vh);
+ const norm=q=>({x:.5+(q.x-innerWidth/2)/(vw*k)*(facing==="user"?-1:1),y:.5+(q.y-innerHeight/2)/(vh*k)});
+ const from=held||{x:innerWidth/2,y:innerHeight*.5,z:.6,r:40},a=norm(from),b=norm(target),f=focal(vw,vh),z=from.z;
+ const p={x:(a.x-.5)*vw*z/f,y:(a.y-.5)*vh*z/f,z};
+ return {p,v:aimToPoint(nameOf(stored),p,b.x,b.y,vw,vh),r:from.r,aimed:true};
+}
+function fireAt(target){
+ if(!stored)return;
+ const name=nameOf(stored);motion=aimedShot(target);lastTrigger=0;clearStored();resetGesture();trigger(name,{x:.5,y:.5});
+}
+const point=e=>({x:e.clientX,y:e.clientY});
+addEventListener("pointerdown",e=>{if(stored&&!e.target.closest(".panel,header,#start"))aimAt={...point(e),id:e.pointerId}});
+addEventListener("pointermove",e=>{if(aimAt&&e.pointerId===aimAt.id)aimAt={...point(e),id:e.pointerId}});
+addEventListener("pointerup",e=>{if(aimAt&&e.pointerId===aimAt.id){aimAt=null;fireAt(point(e))}});
+addEventListener("pointercancel",()=>aimAt=null);
+// Reticle plus the predicted path, computed with the same physics as the real shot.
+function drawAim(){
+ if(!stored||!aimAt)return;
+ const m=aimedShot(aimAt),vw=video.videoWidth||480,vh=video.videoHeight||640,body={p:{...m.p},v:{...m.v},age:0,aimed:true};
+ ctx.fillStyle="#fff";
+ for(let n=0;n<70;n++){const end=step(body,nameOf(stored),.05),q=toScreen(project(body.p,vw,vh));ctx.beginPath();ctx.arc(q.x,q.y,2.5,0,7);ctx.fill();if(end)break}
+ ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(aimAt.x,aimAt.y,22,0,7);
+ for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){ctx.moveTo(aimAt.x+x*14,aimAt.y+y*14);ctx.lineTo(aimAt.x+x*34,aimAt.y+y*34)}ctx.stroke();
 }
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
 function say(m){statusEl.textContent=m;$("startMsg").textContent=m}
@@ -276,7 +298,7 @@ function loop(){
    }else{
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
-     if(stored){aim=[];armed=false;flickAt=0;statusEl.textContent="Attack locked. Show your hand to release it."}
+     if(stored){aim=[];armed=false;statusEl.textContent="Attack locked. Show your hand to release it."}
      else if(performance.now()-lostAt>500)resetGesture();
    }
  }
@@ -333,7 +355,7 @@ function orb(type,x,y,r,t){
  }
 }
 // Aftermath is simulated in metres and projected, so its size follows distance.
-const LINGER=3200, BLAST={rasengan:1.1,chidori:.9,fireball:1.4,purple:2};
+const LINGER=3000, BLAST={rasengan:.65,chidori:.55,fireball:.8,purple:1.15};
 function explode(q){
  q.debris=Array.from({length:46},()=>{const a=Math.random()*7,u=Math.random()*2-1,c=Math.sqrt(1-u*u),v=1.5+Math.random()*3.5;
    return {p:{...q.p},v:{x:Math.cos(a)*c*v,y:u*v-1.2,z:Math.sin(a)*c*v*.5},size:.012+Math.random()*.03}});
@@ -341,8 +363,8 @@ function explode(q){
  q.arcs=Array.from({length:9},()=>Math.random()*7);
 }
 function aftermath(q,o,now,f){
- const t=(now-q.hit)/1000,life=t*1000/LINGER,full=Math.min(BLAST[q.type]*o.k,Math.max(innerWidth,innerHeight)*.75);
- const grow=1-Math.exp(-t*7),fire=Math.max(0,1-t/1.1),c=COLORS[q.type];
+ const t=(now-q.hit)/1000,life=t*1000/LINGER,full=Math.min(BLAST[q.type]*o.k,Math.min(innerWidth,innerHeight)*.55);
+ const grow=1-Math.exp(-t*4.5),fire=Math.max(0,1-t/1.1),c=COLORS[q.type];
  ctx.save();
  // smoke darkens the scene, so it uses normal blending
  ctx.globalCompositeOperation="source-over";
@@ -380,7 +402,7 @@ function aftermath(q,o,now,f){
 function spark(x,y,type,speed,n){
  for(let i=0;i<n&&particles.length<260;i++){const a=Math.random()*7,v=speed*(.3+Math.random());particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:20+Math.random()*30,max:50,size:1+Math.random()*3,type})}
 }
-let smooth=null,prevDraw=0,fired=null;
+let sized=0,smooth=null,prevDraw=0,fired=null;
 function drawEffects(){
  const w=innerWidth,h=innerHeight,now=performance.now(),f=Math.min((now-(prevDraw||now))/16.7,3);prevDraw=now;
  ctx.clearRect(0,0,w,h);
@@ -392,12 +414,15 @@ function drawEffects(){
  if(handPoint&&lastLandmarks){
    const t=toScreen(handPoint),a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]);
    smooth=smooth?{x:smooth.x+(t.x-smooth.x)*.4,y:smooth.y+(t.y-smooth.y)*.4}:t;
-   const base=Math.max(18,Math.min(70,Math.hypot(a.x-m.x,a.y-m.y)*.45)),r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
+   const raw=Math.max(16,Math.min(52,Math.hypot(a.x-m.x,a.y-m.y)*.36));sized=sized?sized+(raw-sized)*(1-Math.pow(.9,f)):raw;
+   const base=sized,r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
    if(stored){
      const tip=toScreen(lastLandmarks[8]);
      const want=stored==="limitless"||stored==="fireball"?{x:tip.x,y:tip.y-base*.9}:t;
      smooth={x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
-     heldR=base*1.15;orb(stored,smooth.x,smooth.y,heldR,now);
+     heldR=base;orb(stored,smooth.x,smooth.y,heldR,now);
+     const palm=palmCenter(lastLandmarks),vw=video.videoWidth||480,vh=video.videoHeight||640;
+     held={x:smooth.x,y:smooth.y,r:heldR,z:Math.max(.45,toWorld(palm.x,palm.y,pdist(lastLandmarks[0],lastLandmarks[9]),vw,vh).z)};
      ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
      if(aimDir){const ex=smooth.x+aimDir.x*heldR*3,ey=smooth.y+aimDir.y*heldR*3,an=Math.atan2(aimDir.y,aimDir.x);
        ctx.beginPath();ctx.moveTo(smooth.x+aimDir.x*heldR*2,smooth.y+aimDir.y*heldR*2);ctx.lineTo(ex,ey);
@@ -417,24 +442,29 @@ function drawEffects(){
      const an=Math.random()*7,d=r*3.5;particles.length<260&&particles.push({x:smooth.x+Math.cos(an)*d,y:smooth.y+Math.sin(an)*d,vx:-Math.cos(an)*d/18,vy:-Math.sin(an)*d/18,life:17,max:17,size:2.5,type:selected});
      ctx.strokeStyle=COLORS[selected][1];ctx.lineWidth=4;ctx.beginPath();ctx.arc(smooth.x,smooth.y,r*2,-1.571,-1.571+charge*6.283);ctx.stroke();
    }
- }else smooth=null;
+ }else{smooth=null;sized=0;
+   // A locked attack stays visible, so it can be aimed without the hand in view.
+   if(stored){held=held||{x:w/2,y:h*.5,z:.6,r:36};orb(stored,held.x,held.y,held.r,now)}
+ }
+ drawAim();
  const vw=video.videoWidth||480,vh=video.videoHeight||640,cover=Math.max(w/vw,h/vh);
  const screen=p=>{const q=project(p,vw,vh);return {...toScreen(q),k:q.scale*cover}};
  if(attackType&&now<fullAttackUntil&&fired!==fullAttackUntil&&motion){
    fired=fullAttackUntil;
-   const body={type:attackType,p:{...motion.p},v:{...motion.v},age:0,trail:[],hit:0,r0:motion.r,z0:motion.p.z};
+   const body={type:attackType,p:{...motion.p},v:{...motion.v},age:0,trail:[],hit:0,r0:motion.r,z0:motion.p.z,aimed:motion.aimed};
+   held=null;
    shots.push(body);shake=7;const o=screen(body.p);spark(o.x,o.y,attackType,3,18);
  }
  shots=shots.filter(q=>!q.hit||now-q.hit<LINGER);
  // Fade the controls while an attack is in flight so the whole path is visible.
- document.querySelector(".panel").style.opacity=shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
+ document.querySelector(".panel").style.opacity=aimAt||shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
  for(const q of shots){
    if(!q.hit){
      q.trail.push({...q.p});if(q.trail.length>16)q.trail.shift();
-     if(step(q,q.type,f/60)){q.hit=now;q.p.y=Math.min(q.p.y,FLOOR);explode(q);shake=q.type==="purple"?20:13;
+     if(step(q,q.type,f/60)){q.hit=now;if(!q.aimed)q.p.y=Math.min(q.p.y,FLOOR);explode(q);shake=q.type==="purple"?13:8;
        flash.style.transition="none";flash.style.opacity=".35";setTimeout(()=>{flash.style.transition="opacity .5s";flash.style.opacity="0"},60)}
    }
-   const o=screen(q.p),r=Math.max(4,q.r0*q.z0/q.p.z);
+   const o=screen(q.p),r=Math.max(5,q.r0*Math.pow(q.z0/q.p.z,.8));
    if(!q.hit){
      q.trail.forEach((t,i)=>{const m=screen(t),fade=(i+1)/q.trail.length;glow(m.x,m.y,r*fade,q.type,fade*.45)});
      if(q.type==="chidori")for(let i=0;i<5;i++)bolt(o.x,o.y,o.x+(Math.random()-.5)*r*6,o.y+(Math.random()-.5)*r*6,r,1.2);
@@ -457,11 +487,11 @@ async function flipCamera(){
  try{if(running)await open(facing)}
  catch(e){facing=old;try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
  video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
- clearStored();resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
+ clearStored();held=null;resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
 }
 $("flipBtn").addEventListener("click",flipCamera);
 $("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
-$("resetBtn").addEventListener("click",()=>{clearStored();resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
+$("resetBtn").addEventListener("click",()=>{clearStored();held=null;resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
 setSelected("rasengan");
 </script>
 </body>
