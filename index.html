@@ -175,18 +175,29 @@ function storedStep(lm){
    statusEl.textContent="Cocked! Straighten your finger to FIRE.";return;
  }
  if(bend>45&&pin){t.cocked=now;t.straight=0;return}
- if(bend<30){
-   const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
-   const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
-   const d=short?{x:0,y:0}:{x:x/n,y:y/n};
-   t.dir=t.dir?{x:t.dir.x*.65+d.x*.35,y:t.dir.y*.65+d.y*.35}:d;
-   const len=Math.hypot(t.dir.x,t.dir.y),k=len>.5?reach/len:0;
+ // How much of the finger's length is seen side-on: small when it points into the scene.
+ const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
+ const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),seen=n/(Math.hypot(m.x-w.x,m.y-w.y)||1);
+ if(bend<30||(seen<.55&&bend<40)){
+   const raw=Math.max(0,Math.min(1,(seen-.5)/.28));
+   t.side=t.side===undefined?raw:t.side*.8+raw*.2;
+   if(n>1){const d={x:x/n,y:y/n};t.dir=t.dir?{x:t.dir.x*.75+d.x*.25,y:t.dir.y*.75+d.y*.25}:d}
+   // "Front" is a fixed point ahead. Tilting the finger sideways moves the aim away from it.
+   const front={x:innerWidth/2,y:innerHeight*.42},len=t.dir?Math.hypot(t.dir.x,t.dir.y):0;
+   let ux=len?t.dir.x/len:0,uy=len?t.dir.y/len:0;
+   // snap to exactly up, down, left or right when within about 7 degrees
+   if(Math.abs(ux)<.12){ux=0;uy=Math.sign(uy)}else if(Math.abs(uy)<.12){uy=0;ux=Math.sign(ux)}
    // Shorten the aim, never bend it, if it would leave the screen.
-   const ux=t.dir.x*k,uy=t.dir.y*k,fit=(v,p,max)=>v>0?(max-12-p)/v:v<0?(12-p)/v:1;
-   const q=Math.max(0,Math.min(1,fit(ux,from.x,innerWidth),fit(uy,from.y,innerHeight)));
-   pin={at:{x:from.x+ux*q,y:from.y+uy*q}};
+   const vx=ux*reach,vy=uy*reach,fit=(v,p,max)=>v>0?(max-12-p)/v:v<0?(12-p)/v:1;
+   const q=Math.max(0,Math.min(1,fit(vx,from.x,innerWidth),fit(vy,from.y,innerHeight)));
+   const k=t.side<.12?0:t.side>.88?1:t.side;
+   const to={x:front.x+(from.x+vx*q-front.x)*k,y:front.y+(from.y+vy*q-front.y)*k};
+   // steady the target: ignore tremble, follow real movement quickly
+   const old=pin?.at,move=old?Math.hypot(to.x-old.x,to.y-old.y):99;
+   const gain=move<6?0:Math.min(1,move/70);
+   pin={at:k===0?front:old?{x:old.x+(to.x-old.x)*gain,y:old.y+(to.y-old.y)*gain}:to,front:k===0};
  }
- statusEl.textContent="Aiming. Half-bend your index finger to cock it.";
+ statusEl.textContent=(pin?.front?"Aiming FRONT.":"Aiming.")+" Half-bend your index finger to cock it.";
 }
 let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null, armedUntil=0, fistTime=0, stage=0;
 function resetGesture(){armedUntil=fistTime=stage=0;history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
