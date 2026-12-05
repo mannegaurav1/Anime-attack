@@ -60,7 +60,7 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
           <button class="primary" id="cameraBtn">Start camera</button>
           <button id="resetBtn">Reset effects</button>
         </div>
-        <div class="hint" id="hint">Rasengan: make a fist and draw a small circle with your wrist. Chidori: open your palm, then thrust it upward. Fireball: open your palm and swipe sideways. Keep your hand visible.</div>
+        <div class="hint" id="hint">Rasengan: make a fist, draw circles, then push toward the camera.</div>
         <div class="small" style="margin-top:8px">Prototype controls: actions are experimental and may need calibration for your camera and lighting.</div>
       </section>
     </div>
@@ -72,11 +72,18 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
     <h1>Anime Attack AR</h1>
     <p>Turn simple one-hand movements into anime-inspired visual effects. Your camera feed is processed in this browser session.</p>
     <button class="primary" id="begin" style="width:100%;padding:14px">Enable camera & tracking</button>
+    <p id="startMsg" role="status" style="color:#ffd27a;min-height:22px"></p>
     <p class="small">Camera permission is required. Use HTTPS or localhost. Good lighting helps tracking.</p>
   </div>
 </div>
+<script>
+// Plain script: shows errors even if the main module fails to load.
+function showError(m){for(const id of ["startMsg","status"]){const e=document.getElementById(id);if(e)e.textContent=m}}
+addEventListener("error",e=>showError("Error: "+(e.message||"a file failed to load")));
+addEventListener("unhandledrejection",e=>showError("Error: "+((e.reason&&e.reason.message)||e.reason)));
+</script>
 <script type="module">
-import {FilesetResolver, HandLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 const statusEl=document.querySelector("#status"), trackingEl=document.querySelector("#tracking");
 const attackName=document.querySelector("#attackName"), hint=document.querySelector("#hint");
@@ -86,22 +93,24 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: make a fist and draw a small circle with your wrist.",
- chidori:"Chidori: open your palm, then make a quick forward/upward thrust.",
- fireball:"Fireball: open your palm and make a quick sideways sweep."
+ rasengan:"Rasengan: make a fist, draw circles, then push toward the camera.",
+ chidori:"Chidori: hold your open palm still, then push toward the camera.",
+ fireball:"Fireball: hold your open palm still, then swipe sideways."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
 function setSelected(name){
- selected=name; ["rasengan","chidori","fireball"].forEach(id=>$(id).classList.toggle("selected",id===name));
+ selected=name; if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball"].forEach(id=>$(id).classList.toggle("selected",id===name));
  attackName.textContent=name[0].toUpperCase()+name.slice(1);
  hint.textContent=hints[name];
 }
 ["rasengan","chidori","fireball"].forEach(id=>$(id).addEventListener("click",()=>setSelected(id)));
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
-function fingerExtended(lm,tip,pip){return lm[tip].y < lm[pip].y-.015}
-function isOpen(lm){return [8,12,16,20].filter((t,i)=>fingerExtended(lm,t,[6,10,14,18][i])).length>=3}
-function isFist(lm){return [8,12,16,20].every((t,i)=>dist(lm[t],lm[[5,9,13,17][i]])<.18)}
+// Distances from the wrist, so poses work at any hand angle and distance.
+function extendedCount(lm){return [[8,6],[12,10],[16,14],[20,18]].filter(([t,p])=>pdist(lm[t],lm[0])>pdist(lm[p],lm[0])*1.12).length}
+function pdist(a,b){return Math.hypot((a.x-b.x)*(video.videoWidth||1),(a.y-b.y)*(video.videoHeight||1))}
+function isOpen(lm){return extendedCount(lm)>=3}
+function isFist(lm){return extendedCount(lm)<=1}
 function palmCenter(lm){return {x:(lm[0].x+lm[5].x+lm[9].x+lm[13].x+lm[17].x)/5,y:(lm[0].y+lm[5].y+lm[9].y+lm[13].y+lm[17].y)/5}}
 // Map a video landmark to mirrored screen pixels, matching object-fit:cover.
 function toScreen(p){
@@ -122,35 +131,79 @@ function trigger(name,p){
  const labels={rasengan:"RASENGAN!",chidori:"CHIDORI!",fireball:"FIREBALL JUTSU!"};
  statusEl.textContent=labels[name]+" — movement detected";
 }
+let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null;
+function resetGesture(){history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
+// idle -> charging -> ready -> release -> cooldown
 function analyze(lm){
- const p=palmCenter(lm), now=performance.now(), open=isOpen(lm), fist=isFist(lm);
+ const p=palmCenter(lm), now=performance.now();
+ const size=pdist(lm[0],lm[9]), unit=Math.max(video.videoWidth,video.videoHeight)||1;
  handPoint=p;
- if(prev){
-   const dx=p.x-prev.x,dy=p.y-prev.y, speed=Math.hypot(dx,dy);
-   if(selected==="chidori" && open && dy<-.095 && speed>.105) trigger("chidori",p);
-   if(selected==="fireball" && open && Math.abs(dx)>.13 && speed>.14) trigger("fireball",p);
-   if(selected==="rasengan" && fist){
-     const angle=Math.atan2(dy,dx);
-     if(lastAngle!==null){let da=angle-lastAngle;if(da>Math.PI)da-=2*Math.PI;if(da< -Math.PI)da+=2*Math.PI;angleAccum+=Math.abs(da)}
-     lastAngle=angle;
-     if(angleAccum>4.2 && speed>.018) trigger("rasengan",p);
-   } else {angleAccum=0;lastAngle=null}
+ if(now-lastTrigger<1600){resetGesture();return}
+ const last=history[history.length-1], dt=last?Math.min(now-last.t,100):0;
+ history.push({t:now,x:p.x,y:p.y,size});
+ while(now-history[0].t>350)history.shift();
+ const old=history[0], dx=(p.x-old.x)*video.videoWidth/unit, dy=(p.y-old.y)*video.videoHeight/unit;
+ const grow=size/old.size, ready=now<readyUntil;
+ if(selected==="rasengan"){
+   if(isFist(lm)){
+     if(!anchor)anchor={x:p.x,y:p.y};
+     const mx=p.x-anchor.x,my=p.y-anchor.y;
+     if(Math.hypot(mx,my)>.025){
+       const h=Math.atan2(my,mx);
+       if(heading!==null){let d=h-heading;d=Math.atan2(Math.sin(d),Math.cos(d));turn=Math.abs(d)<1.6?turn+d:0}
+       heading=h;anchor={x:p.x,y:p.y};
+     }
+     charge=Math.min(1,Math.abs(turn)/5);
+     if(charge>=1)readyUntil=now+1500;
+   }else if(!ready){charge=0;turn=0;heading=null;anchor=null}
+   if(ready&&grow>1.18)return release("rasengan",p);
+ }else{
+   if(isOpen(lm)){
+     if(Math.hypot(dx,dy)<.05&&Math.abs(grow-1)<.1)charge=Math.min(1,charge+dt/(selected==="chidori"?700:350));
+     else if(!ready)charge=Math.max(0,charge-dt/500);
+     if(charge>=1)readyUntil=now+1200;
+   }else if(!ready)charge=0;
+   if(ready&&selected==="chidori"&&grow>1.2)return release("chidori",p);
+   if(ready&&selected==="fireball"&&Math.abs(dx)>.18&&Math.abs(dx)>Math.abs(dy)*1.4)return release("fireball",p);
  }
- prev=p;
+ if(now<readyUntil)statusEl.textContent=selected==="fireball"?"Ready: swipe sideways!":"Ready: push your hand toward the camera!";
+ else{if(readyUntil)charge=0,turn=0,readyUntil=0;statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected]}
 }
+function release(name,p){resetGesture();trigger(name,p)}
+function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
+function say(m){statusEl.textContent=m;$("startMsg").textContent=m}
 async function start(){
- $("cameraBtn").disabled=true;$("cameraBtn").textContent="Starting…";
+ if(running||starting)return;starting=true;
+ $("begin").disabled=$("cameraBtn").disabled=true;
  try{
-   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
-   video.srcObject=stream; await video.play();
-   const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-   landmarker=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numHands:1});
-   running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera."; $("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
+   if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
+   say("Opening camera…");
+   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:false}),30000,"Camera");
+   video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
+   if(!landmarker){
+     say("Loading hand tracking… this can take a moment");
+     ({FilesetResolver,HandLandmarker}=await import("./vendor/vision_bundle.js"));
+     const vision=await FilesetResolver.forVisionTasks(new URL("./vendor/wasm",location.href).href);
+     const local="./vendor/hand_landmarker.task";
+     const found=await fetch(local,{method:"GET"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
+     const model=found?{modelAssetBuffer:new Uint8Array(found)}:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
+     const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1}),45000,"Hand tracking");
+     try{landmarker=await make("GPU")}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU")}
+   }
+   running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show one hand to the camera.";$("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
  }catch(e){
-   console.error(e);statusEl.textContent="Could not start camera/tracking: "+e.message;
-   $("cameraBtn").disabled=false;$("cameraBtn").textContent="Try again";
- }
+   console.error(e);stream?.getTracks().forEach(t=>t.stop());
+   say(e.name==="NotAllowedError"?"Camera permission denied. Allow Camera in phone settings, then retry.":"Could not start: "+(e.message||e));
+   $("begin").disabled=$("cameraBtn").disabled=false;$("begin").textContent=$("cameraBtn").textContent="Try again";
+ }finally{starting=false}
 }
+// Reopen the camera if it stopped while the app was in the background.
+document.addEventListener("visibilitychange",async()=>{
+ if(!running)return;
+ if(document.hidden){stream?.getTracks().forEach(t=>t.stop());resetGesture();return}
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});video.srcObject=stream;await video.play()}
+ catch(e){running=false;startScreen.style.display="";$("begin").disabled=false;say("Camera stopped. Tap to retry.")}
+});
 function loop(){
  if(!running)return;
  if(video.readyState>=2 && video.currentTime!==lastVideoTime){
@@ -161,7 +214,7 @@ function loop(){
      analyze(result.landmarks[0]);
      lastLandmarks=result.landmarks[0];
    }else{
-     trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
+     trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;resetGesture();
    }
  }
  drawEffects();requestAnimationFrame(loop);
@@ -183,7 +236,7 @@ function drawEffects(){
    const hue=selected==="chidori"?"#8deaff":selected==="fireball"?"#ff9a42":"#54cfff";
    ctx.save();ctx.globalCompositeOperation="lighter";
    if(selected==="rasengan"){
-     const r=30+Math.sin(now/100)*5;
+     const r=20+charge*25+Math.sin(now/100)*5;
      for(let i=0;i<4;i++){ctx.beginPath();ctx.ellipse(x,y,r+i*5,r*.55+i*3,now/180+i,0,Math.PI*2);ctx.strokeStyle=`rgba(65,205,255,${.75-i*.12})`;ctx.lineWidth=3;ctx.stroke()}
      for(let i=0;i<8;i++){let a=now/220+i*Math.PI/4;ctx.beginPath();ctx.arc(x+Math.cos(a)*r,y+Math.sin(a)*r*.55,3,0,Math.PI*2);ctx.fillStyle="#e3ffff";ctx.fill()}
    }else if(selected==="chidori"){
@@ -220,7 +273,7 @@ function drawEffects(){
  ctx.globalAlpha=1;
 }
 $("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
-$("resetBtn").addEventListener("click",()=>{particles=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
+$("resetBtn").addEventListener("click",()=>{resetGesture();particles=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
 setSelected("rasengan");
 </script>
 </body>
