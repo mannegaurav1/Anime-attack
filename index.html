@@ -89,6 +89,7 @@ addEventListener("error",e=>showError("Error: "+(e.message||"a file failed to lo
 addEventListener("unhandledrejection",e=>showError("Error: "+((e.reason&&e.reason.message)||e.reason)));
 </script>
 <script type="module">
+import {drawAura} from "./aura.js";
 import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,aimToPoint,step} from "./physics.js";
 let facing="user", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
 let FilesetResolver, HandLandmarker, starting=false;
@@ -101,10 +102,10 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: fist, then open palm to 100%. Release: slam your open palm forward, away from the camera. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
- limitless:"Purple: 1 finger, 2 fingers, touch tips to 100%. Release: point with only your index finger and swing it. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
- chidori:"Chidori: hold open palm still to 100%. Release: make a blade hand or claw and lunge away from the camera or slash. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too.",
- fireball:"Fireball: hold open palm still to 100%. Release: hold the two-finger seal (index + middle) still; keep fingers upright to fire straight, or tilt them to aim. Aim anywhere: pinch thumb + index (other fingers up), drag, let go. Touch aiming works too."
+ rasengan:"Rasengan: palm to camera, fist, then open until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
+ limitless:"Purple: palm to camera, 1 finger, 2 fingers, touch tips until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
+ chidori:"Chidori: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
+ fireball:"Fireball: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
@@ -137,63 +138,55 @@ function trigger(name,p){
  statusEl.textContent=labels[name]+" — movement detected";
 }
 let stored=null, storedAt=0, aim=[], armed=false, lastTwo=0, heldR=40;
-function clearStored(){stored=null;aim=[];armed=false;aimAt=null;pin=null;charge=0}
+function clearStored(){trigger2=null;stored=null;aim=[];armed=false;aimAt=null;pin=null;charge=0}
 function fingerUp(lm,i){return pdist(lm[i],lm[0])>pdist(lm[i-2],lm[0])*1.15}
 function twoFingers(lm){return fingerUp(lm,8)&&fingerUp(lm,12)&&!fingerUp(lm,16)&&!fingerUp(lm,20)}
 // After locking, each attack has its own release, and touch aiming works for all.
 let pin=null, aimDir=null, aimAt=null, held=null;
-const HOW={rasengan:"slam your palm forward",chidori:"lunge or slash",fireball:"hold the two-finger seal",limitless:"point one finger and swing"};
-// Screen direction a finger points, or null when it points at the camera (too foreshortened).
-function pointing(lm,base,tip){
- const a=toScreen(lm[base]),b=toScreen(lm[tip]),w=toScreen(lm[0]),m=toScreen(lm[9]);
- const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y);
- return n>Math.hypot(m.x-w.x,m.y-w.y)*.35?{x:x/n,y:y/n}:null;
+// Release: flip to the back of the hand, point with the index finger, half-bend it
+// (this freezes the aim), then straighten it again to fire.
+let handSide=0, lockSide=0, trigger2=null;
+// Which face of the hand the camera sees: the sign flips when the hand is turned over.
+function faceSign(lm){const w=video.videoWidth||1,h=video.videoHeight||1,a=lm[5],b=lm[17],o=lm[0];return Math.sign((a.x-o.x)*w*(b.y-o.y)*h-(a.y-o.y)*h*(b.x-o.x)*w)}
+// Bend of the index finger at its middle joint, in degrees, using 3D landmarks.
+function indexBend(lm){
+ const w=video.videoWidth||1,h=video.videoHeight||1;
+ const d=(i,j)=>[(lm[j].x-lm[i].x)*w,(lm[j].y-lm[i].y)*h,((lm[j].z||0)-(lm[i].z||0))*w];
+ const u=d(5,6),v=d(6,8),dot=u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
+ return Math.acos(Math.max(-1,Math.min(1,dot/(Math.hypot(...u)*Math.hypot(...v)||1))))*180/Math.PI;
 }
-// An upright hand means "straight ahead"; tilt it to aim anywhere else.
-const tilted=d=>d&&d.y>-.9?d:null;
 function storedStep(lm){
- const now=performance.now(),size=pdist(lm[0],lm[9]),palm=toScreen(palmCenter(lm));
- // Pinch grab: the pinch point is the anchor, dragging sets the angle, letting go fires.
- const gap=pdist(lm[4],lm[8])/size,others=[12,16,20].filter(i=>fingerUp(lm,i)).length;
- const t4=toScreen(lm[4]),t8=toScreen(lm[8]),grip={x:(t4.x+t8.x)/2,y:(t4.y+t8.y)/2};
- if(!pin&&gap<.3&&others>=2&&now-storedAt>700)pin={anchor:grip,trail:[],at:grip,open:0};
- if(pin){
-   aim=[];armed=false;
-   if(gap<.55){
-     pin.open=0;pin.trail.push({t:now,...grip});while(now-pin.trail[0].t>500)pin.trail.shift();
-     const dx=grip.x-pin.anchor.x,dy=grip.y-pin.anchor.y,dead=Math.hypot(dx,dy)<Math.min(innerWidth,innerHeight)*.035;
-     const to=dead?pin.anchor:{x:Math.max(0,Math.min(innerWidth,pin.anchor.x+dx*3)),y:Math.max(0,Math.min(innerHeight,pin.anchor.y+dy*3))};
-     pin.at={x:pin.at.x+(to.x-pin.at.x)*.5,y:pin.at.y+(to.y-pin.at.y)*.5};
-     pin.trail[pin.trail.length-1].aim=pin.at;
-     statusEl.textContent="Aiming… drag any direction, then open your pinch.";
-   }else if(++pin.open>=2){
-     // use the aim from just before the fingers started to open
-     const good=pin.trail.filter(q=>now-q.t>130).pop()||pin.trail[pin.trail.length-1];
-     fireAt(good.aim);
-   }
-   return;
+ const now=performance.now();
+ if(now-storedAt<600){statusEl.textContent="100%! LOCKED. Now turn your hand over.";return}
+ const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=indexBend(lm);
+ const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0});
+ if(!folded){
+   if(++t.lost>6){trigger2=null;pin=null}
+   statusEl.textContent=faceSign(lm)===-lockSide?"Good. Now point with only your index finger.":"LOCKED! Show the back of your hand and point your index finger.";return;
  }
- aim.push({t:now,x:palm.x,y:palm.y,size});
- while(now-aim[0].t>320)aim.shift();
- const old=aim[0],dx=palm.x-old.x,dy=palm.y-old.y,moved=Math.hypot(dx,dy),unit=Math.min(innerWidth,innerHeight);
- const shrink=size/old.size,swipe=moved>unit*.07?{x:dx/moved,y:dy/moved}:null;
- const index=fingerUp(lm,8),middle=fingerUp(lm,12),ring=fingerUp(lm,16),pinky=fingerUp(lm,20);
- aimDir=pointing(lm,5,8);
- statusEl.textContent="LOCKED! Pinch and drag to aim, or "+HOW[stored]+".";
- if(now-storedAt<700){aim=aim.slice(-1);return}
- if(stored==="rasengan"){
-   if(index&&middle&&ring&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
- }else if(stored==="chidori"){
-   if(index&&middle&&(shrink<.84||moved>unit*.3))return release(swipe,lm);
- }else if(stored==="fireball"){
-   if(index&&middle&&!ring&&!pinky&&moved<unit*.06&&Math.abs(shrink-1)<.1){
-     armed=armed||now;statusEl.textContent="Inhale… "+Math.min(100,Math.round((now-armed)/6))+"%";
-     if(now-armed>600)return release(tilted(pointing(lm,5,12)),lm);
-   }else armed=0;
- }else if(index&&!middle&&!ring&&!pinky){
-   if(swipe&&moved>unit*.17)return release(swipe,lm);
-   if(shrink<.84)return release(tilted(aimDir),lm);
+ t.lost=0;t.since=t.since||now;
+ // If the flip is not recognised, holding the pointing pose still arms it.
+ if(faceSign(lm)===-lockSide||now-t.since>1500)t.back=true;
+ if(!t.back){statusEl.textContent="Turn your hand so the camera sees its other side.";return}
+ const from=held||toScreen(lm[8]),reach=Math.min(innerWidth,innerHeight)*.75;
+ if(t.cocked){
+   if(bend<28){if(++t.straight>=2){const to=pin.at;trigger2=null;return fireAt(to)}}else t.straight=0;
+   if(now-t.cocked>3000){t.cocked=0}
+   statusEl.textContent="Cocked! Straighten your finger to FIRE.";return;
  }
+ if(bend>45&&pin){t.cocked=now;t.straight=0;return}
+ if(bend<30){
+   const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
+   const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
+   const d=short?{x:0,y:0}:{x:x/n,y:y/n};
+   t.dir=t.dir?{x:t.dir.x*.65+d.x*.35,y:t.dir.y*.65+d.y*.35}:d;
+   const len=Math.hypot(t.dir.x,t.dir.y),k=len>.5?reach/len:0;
+   // Shorten the aim, never bend it, if it would leave the screen.
+   const ux=t.dir.x*k,uy=t.dir.y*k,fit=(v,p,max)=>v>0?(max-12-p)/v:v<0?(12-p)/v:1;
+   const q=Math.max(0,Math.min(1,fit(ux,from.x,innerWidth),fit(uy,from.y,innerHeight)));
+   pin={at:{x:from.x+ux*q,y:from.y+uy*q}};
+ }
+ statusEl.textContent="Aiming. Half-bend your index finger to cock it.";
 }
 let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null, armedUntil=0, fistTime=0, stage=0;
 function resetGesture(){armedUntil=fistTime=stage=0;history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
@@ -202,6 +195,7 @@ function analyze(lm){
  const p=palmCenter(lm), now=performance.now();
  const size=pdist(lm[0],lm[9]), unit=Math.max(video.videoWidth,video.videoHeight)||1;
  handPoint=p;
+ if(!stored)handSide=handSide*.85+faceSign(lm)*.15;
  if(stored){charge=1;if(aimAt)return;return storedStep(lm)}
  if(now-lastTrigger<1600){resetGesture();return}
  const last=history[history.length-1], dt=last?Math.min(now-last.t,100):0;
@@ -233,7 +227,7 @@ function analyze(lm){
      if(charge>=1)readyUntil=now+3500;
    }else if(!ready)charge=0;
  }
- if(charge>=1){stored=selected;storedAt=now;aim=[];armed=false;statusEl.textContent="100%! LOCKED: pinch and drag to aim, or "+HOW[selected]+".";return}
+ if(charge>=1){stored=selected;storedAt=now;lockSide=Math.sign(handSide)||faceSign(lm);aim=[];armed=false;statusEl.textContent="100%! LOCKED. Turn your hand over and point.";return}
  if(selected==="limitless")statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
  else statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected];
 }
@@ -322,7 +316,7 @@ function loop(){
    }else{
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
-     if(stored){aim=[];armed=false;pin=null;statusEl.textContent="Attack locked. Show your hand to release it."}
+     if(stored){aim=[];armed=false;pin=null;trigger2=null;statusEl.textContent="Attack locked. Show your hand to release it."}
      else if(performance.now()-lostAt>500)resetGesture();
    }
  }
@@ -499,16 +493,12 @@ function drawEffects(){
    const raw=Math.max(16,Math.min(52,Math.hypot(a.x-m.x,a.y-m.y)*.36));sized=sized?sized+(raw-sized)*(1-Math.pow(.9,f)):raw;
    const base=sized,r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
    if(stored){
-     const tip=toScreen(lastLandmarks[8]);
-     const want=stored==="limitless"||stored==="fireball"?{x:tip.x,y:tip.y-base*.9}:t;
-     smooth=pin?{...pin.anchor}:{x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
-     heldR=base;orb(stored,smooth.x,smooth.y,heldR,now);
+     const tip=toScreen(lastLandmarks[8]),want=trigger2?.back?tip:t;
+     if(!trigger2?.cocked)smooth={x:smooth.x+(want.x-smooth.x)*.35,y:smooth.y+(want.y-smooth.y)*.35};
+     heldR=base*(trigger2?.back?.75:.9);orb(stored,smooth.x,smooth.y,heldR,now);
      const palm=palmCenter(lastLandmarks),vw=video.videoWidth||480,vh=video.videoHeight||640;
      held={x:smooth.x,y:smooth.y,r:heldR,z:Math.max(.45,toWorld(palm.x,palm.y,pdist(lastLandmarks[0],lastLandmarks[9]),vw,vh).z)};
      ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
-     if(aimDir&&!pin){const ex=smooth.x+aimDir.x*heldR*3,ey=smooth.y+aimDir.y*heldR*3,an=Math.atan2(aimDir.y,aimDir.x);
-       ctx.beginPath();ctx.moveTo(smooth.x+aimDir.x*heldR*2,smooth.y+aimDir.y*heldR*2);ctx.lineTo(ex,ey);
-       for(const q of [2.6,-2.6]){ctx.moveTo(ex,ey);ctx.lineTo(ex+Math.cos(an+q)*14,ey+Math.sin(an+q)*14)}ctx.stroke()}
    }else if(selected==="limitless"){
      const i=toScreen(lastLandmarks[8]),j=toScreen(lastLandmarks[12]);
      if(stage===1||stage===2)orb("red",i.x,i.y-12,base*.55,now);
@@ -524,6 +514,11 @@ function drawEffects(){
      const an=Math.random()*7,d=r*3.5;particles.length<260&&particles.push({x:smooth.x+Math.cos(an)*d,y:smooth.y+Math.sin(an)*d,vx:-Math.cos(an)*d/18,vy:-Math.sin(an)*d/18,life:17,max:17,size:2.5,type:selected});
      ctx.strokeStyle=COLORS[selected][1];ctx.lineWidth=4;ctx.beginPath();ctx.arc(smooth.x,smooth.y,r*2,-1.571,-1.571+charge*6.283);ctx.stroke();
    }
+    if(stored||charge>.05){
+     const pts=lastLandmarks.map(toScreen),kind=stored?nameOf(stored):selected,power=stored?1:charge;
+     drawAura(ctx,kind,pts,power,now,f);
+     lights.push({type:kind,x:pts[9].x,y:pts[9].y,r:base*1.4,a:power});
+   }
  }else{smooth=null;sized=0;
    // A locked attack stays visible, so it can be aimed without the hand in view.
    if(stored){held=held||{x:w/2,y:h*.5,z:.6,r:36};orb(stored,held.x,held.y,held.r,now)}
@@ -538,6 +533,8 @@ function drawEffects(){
    shots.push(body);shake=7;const o=screen(body.p);spark(o.x,o.y,attackType,3,18);
  }
  shots=shots.filter(q=>!q.hit||now-q.hit<LINGER);
+ // Shrink the panel while charging or locked so the hand has more room.
+ hint.style.display=stored||charge>.05?"none":"";
  // Fade the controls while an attack is in flight so the whole path is visible.
  document.querySelector(".panel").style.opacity=aimAt||pin||shots.some(q=>!q.hit||now-q.hit<1200)?".2":"1";
  for(const q of shots){
