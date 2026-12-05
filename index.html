@@ -10,7 +10,8 @@
 body{margin:0;background:#050914;color:#eef7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
 #stage{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
 video,canvas{position:absolute;width:100%;height:100%;object-fit:cover}
-video{opacity:.78;transform:scaleX(-1)}
+video{opacity:.9;transform:scaleX(-1)}
+video.rear{transform:none}
 #fx{pointer-events:none}
 #hud{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:14px;pointer-events:none}
 header,.bottom,.panel{pointer-events:auto}
@@ -58,6 +59,7 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
         </div>
         <div class="row">
           <button class="primary" id="cameraBtn">Start camera</button>
+          <button id="flipBtn">🔄 Back camera</button>
           <button id="resetBtn">Reset effects</button>
         </div>
         <div class="hint" id="hint">Rasengan: make a fist, draw circles, then push toward the camera.</div>
@@ -83,6 +85,7 @@ addEventListener("error",e=>showError("Error: "+(e.message||"a file failed to lo
 addEventListener("unhandledrejection",e=>showError("Error: "+((e.reason&&e.reason.message)||e.reason)));
 </script>
 <script type="module">
+let facing="user", flipping=false, shots=[], shake=0, motion={x:0,y:0};
 let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 const statusEl=document.querySelector("#status"), trackingEl=document.querySelector("#tracking");
@@ -116,16 +119,12 @@ function palmCenter(lm){return {x:(lm[0].x+lm[5].x+lm[9].x+lm[13].x+lm[17].x)/5,
 function toScreen(p){
  const vw=video.videoWidth||innerWidth,vh=video.videoHeight||innerHeight;
  const k=Math.max(innerWidth/vw,innerHeight/vh);
- return {x:innerWidth/2+(0.5-p.x)*vw*k,y:innerHeight/2+(p.y-0.5)*vh*k};
+ return {x:innerWidth/2+(facing==="user"?0.5-p.x:p.x-0.5)*vw*k,y:innerHeight/2+(p.y-0.5)*vh*k};
 }
 function trigger(name,p){
  const now=performance.now(); if(now-lastTrigger<1600)return;
  lastTrigger=now; attackType=name; fullAttackUntil=now+650;
  const {x,y}=toScreen(p);
- for(let i=0;i<85;i++){
-   const a=Math.random()*Math.PI*2, speed=1+Math.random()*6;
-   particles.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,life:35+Math.random()*35,max:70,size:2+Math.random()*6,type:name});
- }
  flash.style.transition="none";flash.style.opacity=name==="chidori"?"0.22":"0.12";
  setTimeout(()=>{flash.style.transition="opacity .25s";flash.style.opacity="0"},40);
  const labels={rasengan:"RASENGAN!",chidori:"CHIDORI!",fireball:"FIREBALL JUTSU!"};
@@ -169,7 +168,7 @@ function analyze(lm){
  if(now<readyUntil)statusEl.textContent=selected==="fireball"?"Ready: swipe sideways!":"Ready: push your hand toward the camera!";
  else{if(readyUntil)charge=0,turn=0,readyUntil=0;statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected]}
 }
-function release(name,p){resetGesture();trigger(name,p)}
+function release(name,p){const a=history[0]||p;motion={x:(p.x-a.x)*(facing==="user"?-1:1),y:p.y-a.y};resetGesture();trigger(name,p)}
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
 function say(m){statusEl.textContent=m;$("startMsg").textContent=m}
 async function start(){
@@ -178,7 +177,7 @@ async function start(){
  try{
    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
    say("Opening camera…");
-   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:false}),30000,"Camera");
+   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:640},height:{ideal:480}},audio:false}),30000,"Camera");
    video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
    if(!landmarker){
      say("Loading hand tracking… this can take a moment");
@@ -201,7 +200,7 @@ async function start(){
 document.addEventListener("visibilitychange",async()=>{
  if(!running)return;
  if(document.hidden){stream?.getTracks().forEach(t=>t.stop());resetGesture();return}
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});video.srcObject=stream;await video.play()}
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});video.srcObject=stream;await video.play()}
  catch(e){running=false;startScreen.style.display="";$("begin").disabled=false;say("Camera stopped. Tap to retry.")}
 });
 function loop(){
@@ -227,53 +226,88 @@ function drawLandmarks(lm){
  for(const p of lm){ctx.beginPath();const q=toScreen(p);ctx.arc(q.x,q.y,3,0,Math.PI*2);ctx.fillStyle="#e8fbff";ctx.fill()}
  ctx.restore();
 }
-function drawEffects(){
- const w=innerWidth,h=innerHeight,now=performance.now();
- ctx.clearRect(0,0,w,h);
- if(lastLandmarks)drawLandmarks(lastLandmarks);
- if(handPoint){
-   const {x,y}=toScreen(handPoint);
-   const hue=selected==="chidori"?"#8deaff":selected==="fireball"?"#ff9a42":"#54cfff";
-   ctx.save();ctx.globalCompositeOperation="lighter";
-   if(selected==="rasengan"){
-     const r=20+charge*25+Math.sin(now/100)*5;
-     for(let i=0;i<4;i++){ctx.beginPath();ctx.ellipse(x,y,r+i*5,r*.55+i*3,now/180+i,0,Math.PI*2);ctx.strokeStyle=`rgba(65,205,255,${.75-i*.12})`;ctx.lineWidth=3;ctx.stroke()}
-     for(let i=0;i<8;i++){let a=now/220+i*Math.PI/4;ctx.beginPath();ctx.arc(x+Math.cos(a)*r,y+Math.sin(a)*r*.55,3,0,Math.PI*2);ctx.fillStyle="#e3ffff";ctx.fill()}
-   }else if(selected==="chidori"){
-     for(let i=0;i<9;i++){let a=now/80+i*2.4;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(a)*48,y+Math.sin(a)*48);ctx.lineTo(x+Math.cos(a+.4)*70,y+Math.sin(a+.4)*70);ctx.strokeStyle=hue;ctx.lineWidth=2+Math.random()*2;ctx.stroke()}
-     ctx.beginPath();ctx.arc(x,y,22+Math.sin(now/45)*5,0,Math.PI*2);ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.stroke();
-   }else{
-     const r=26+Math.sin(now/110)*4;
-     let g=ctx.createRadialGradient(x,y,3,x,y,r+16);g.addColorStop(0,"#fff6c4");g.addColorStop(.35,"#ffb33d");g.addColorStop(1,"rgba(255,67,15,0)");
-     ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r+16,0,Math.PI*2);ctx.fill();
-   }
-   ctx.restore();
+const COLORS={rasengan:["#ffffff","#7fe9ff","#1668ff"],chidori:["#ffffff","#bdf3ff","#5a6bff"],fireball:["#fffbe0","#ffb02e","#ff2d00"]};
+function glow(x,y,r,type,alpha=1){
+ const c=COLORS[type],g=ctx.createRadialGradient(x,y,0,x,y,r);
+ g.addColorStop(0,c[0]);g.addColorStop(.25,c[1]);g.addColorStop(.6,c[2]+"88");g.addColorStop(1,c[2]+"00");
+ ctx.globalAlpha=alpha;ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();ctx.globalAlpha=1;
+}
+function bolt(x1,y1,x2,y2,j,width){
+ const pts=[[x1,y1]];for(let i=1;i<7;i++)pts.push([x1+(x2-x1)*i/7+(Math.random()-.5)*j,y1+(y2-y1)*i/7+(Math.random()-.5)*j]);pts.push([x2,y2]);
+ for(const [w,c] of [[width*4,"rgba(70,110,255,.25)"],[width*2,"rgba(130,220,255,.6)"],[width*.7,"#fff"]]){ctx.lineWidth=w;ctx.strokeStyle=c;ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke()}
+}
+function orb(type,x,y,r,t){
+ glow(x,y,r*2.3,type,.9);
+ if(type==="rasengan"){
+   for(let i=0;i<14;i++){const a=t/(90+i*7)+i*1.7;ctx.strokeStyle=`rgba(${150+i*7},240,255,.75)`;ctx.lineWidth=1+i%3;ctx.beginPath();ctx.ellipse(x,y,r*(1-i%4*.12),r*(.2+i%5*.17),a*.6+i,a,a+3.6);ctx.stroke()}
+   for(let k=0;k<4;k++){ctx.strokeStyle="rgba(200,245,255,.55)";ctx.lineWidth=3;ctx.beginPath();for(let i=0;i<=20;i++){const q=i/20,a=t/110+k*1.571+q*2.6,d=r*(1+q*.9);ctx.lineTo(x+Math.cos(a)*d,y+Math.sin(a)*d*.7)}ctx.stroke()}
+   glow(x,y,r*.8,type);
+ }else if(type==="chidori"){
+   for(let i=0;i<11;i++){const a=Math.random()*7,d=r*(1.3+Math.random()*1.8);bolt(x,y,x+Math.cos(a)*d,y+Math.sin(a)*d,r*.7,1.4)}
+   glow(x,y,r*(.8+Math.random()*.25),type);
+ }else{
+   for(let i=0;i<22;i++){const q=(t/500+i*.137)%1,a=i*2.4+t/600;glow(x+Math.cos(a)*r*(1-q*.5)+Math.sin(t/90+i)*4,y+Math.sin(a)*r*.5-q*r*2.4,r*.75*(1-q)+2,type,1-q)}
+   glow(x,y,r*(1+Math.sin(t/60)*.07),type);
  }
- if(now<fullAttackUntil && attackType){
-   ctx.save();ctx.globalCompositeOperation="lighter";
-   const progress=1-(fullAttackUntil-now)/650;
-   const x=w*.5,y=h*.48;
-   if(attackType==="rasengan"){
-     ctx.strokeStyle="#6fe5ff";ctx.lineWidth=5;for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(x,y,25+progress*150+i*8,now/150+i,now/150+i+Math.PI*1.5);ctx.stroke()}
-   }else if(attackType==="chidori"){
-     ctx.strokeStyle="#b8f4ff";ctx.lineWidth=3;
-     for(let i=0;i<28;i++){ctx.beginPath();ctx.moveTo(x+(Math.random()-.5)*w*.7,y+(Math.random()-.5)*h*.5);ctx.lineTo(x+(Math.random()-.5)*w*.9,y+(Math.random()-.5)*h*.8);ctx.stroke()}
-   }else{
-     let r=35+progress*190,g=ctx.createRadialGradient(x,y,5,x,y,r);g.addColorStop(0,"#fff6bc");g.addColorStop(.35,"#ff9b32");g.addColorStop(1,"rgba(255,60,0,0)");
-     ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+}
+function spark(x,y,type,speed,n){
+ for(let i=0;i<n&&particles.length<260;i++){const a=Math.random()*7,v=speed*(.3+Math.random());particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:20+Math.random()*30,max:50,size:1+Math.random()*3,type})}
+}
+let smooth=null,prevDraw=0,fired=null;
+function drawEffects(){
+ const w=innerWidth,h=innerHeight,now=performance.now(),f=Math.min((now-(prevDraw||now))/16.7,3);prevDraw=now;
+ ctx.clearRect(0,0,w,h);
+ const sx=shake*(Math.random()-.5),sy=shake*(Math.random()-.5);shake*=Math.pow(.9,f);
+ video.style.translate=`${sx}px ${sy}px`;
+ ctx.save();ctx.translate(sx,sy);ctx.lineCap=ctx.lineJoin="round";
+ if(lastLandmarks){ctx.globalAlpha=.25;drawLandmarks(lastLandmarks);ctx.globalAlpha=1}
+ ctx.globalCompositeOperation="lighter";
+ if(handPoint&&lastLandmarks){
+   const t=toScreen(handPoint),a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]);
+   smooth=smooth?{x:smooth.x+(t.x-smooth.x)*.4,y:smooth.y+(t.y-smooth.y)*.4}:t;
+   const base=Math.max(18,Math.min(70,Math.hypot(a.x-m.x,a.y-m.y)*.45)),r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
+   orb(selected,smooth.x,smooth.y,r,now);
+   if(charge>.05){
+     const an=Math.random()*7,d=r*3.5;particles.length<260&&particles.push({x:smooth.x+Math.cos(an)*d,y:smooth.y+Math.sin(an)*d,vx:-Math.cos(an)*d/18,vy:-Math.sin(an)*d/18,life:17,max:17,size:2.5,type:selected});
+     ctx.strokeStyle=COLORS[selected][1];ctx.lineWidth=4;ctx.beginPath();ctx.arc(smooth.x,smooth.y,r*2,-1.571,-1.571+charge*6.283);ctx.stroke();
    }
-   ctx.restore();
+ }else smooth=null;
+ if(attackType&&now<fullAttackUntil&&fired!==fullAttackUntil){
+   fired=fullAttackUntil;const o=smooth||{x:w/2,y:h/2};let dx=0,dy=0;
+   if(attackType==="fireball"){dx=Math.sign(motion.x)||1;dy=motion.y*1.5}
+   shots.push({type:attackType,t:now,x:o.x,y:o.y,dx,dy});shake=26;spark(o.x,o.y,attackType,9,60);
+ }
+ shots=shots.filter(q=>now-q.t<1300);
+ for(const q of shots){
+   const k=(now-q.t)/1300,e=1-Math.pow(1-k,3),fade=1-k*k;
+   const x=q.x+(q.dx?q.dx*e*w*.9:(w/2-q.x)*e),y=q.y+(q.dx?q.dy*e*w*.9:(h/2-q.y)*e);
+   const r=q.dx?35+e*45:30+e*Math.min(w,h)*.32;
+   ctx.globalAlpha=fade;
+   for(let i=0;i<3;i++){const z=(k*2.2+i/3)%1;ctx.strokeStyle=COLORS[q.type][1];ctx.lineWidth=8*(1-z);ctx.beginPath();ctx.arc(q.x,q.y,z*Math.max(w,h)*.7,0,7);ctx.stroke()}
+   if(q.type==="chidori")for(let i=0;i<10;i++)bolt(x,y,Math.random()*w,Math.random()<.5?0:h,90,2.2*fade);
+   if(q.dx)for(let i=1;i<9;i++)glow(x-q.dx*i*28,y-q.dy*i*28,r*(1-i/11),q.type,fade*(1-i/9));
+   ctx.globalAlpha=fade;orb(q.type,x,y,r*(1-k*.3),now);ctx.globalAlpha=1;
+   spark(x,y,q.type,5,3);
  }
  for(let i=particles.length-1;i>=0;i--){
-   const p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vx*=.97;p.vy*=.97;p.life--;
+   const p=particles[i];p.x+=p.vx*f;p.y+=p.vy*f;p.life-=f;if(p.type==="fireball")p.vy-=.12*f;
    if(p.life<=0){particles.splice(i,1);continue}
-   ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.type==="chidori"?"#baf5ff":p.type==="fireball"?"#ff8b32":"#69dcff";
-   ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
+   ctx.globalAlpha=Math.min(1,p.life/p.max*1.5);ctx.strokeStyle=COLORS[p.type][1];ctx.lineWidth=p.size;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-p.vx*2.5,p.y-p.vy*2.5);ctx.stroke();
  }
- ctx.globalAlpha=1;
+ ctx.restore();ctx.globalAlpha=1;
 }
+async function flipCamera(){
+ if(flipping||starting)return;flipping=true;$("flipBtn").disabled=true;
+ const old=facing;facing=old==="user"?"environment":"user";
+ const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:640},height:{ideal:480}},audio:false});video.srcObject=stream;await video.play()};
+ try{if(running)await open(facing)}
+ catch(e){facing=old;try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
+ video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
+ resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
+}
+$("flipBtn").addEventListener("click",flipCamera);
 $("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
-$("resetBtn").addEventListener("click",()=>{resetGesture();particles=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
+$("resetBtn").addEventListener("click",()=>{resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
 setSelected("rasengan");
 </script>
 </body>
