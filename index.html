@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Anime Attack AR — Prototype</title>
+<style>
+:root{color-scheme:dark;--cyan:#55dfff;--panel:rgba(10,16,32,.82)}
+*{box-sizing:border-box}
+body{margin:0;background:#050914;color:#eef7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
+video,canvas{position:absolute;width:100%;height:100%;object-fit:cover}
+video{opacity:.78;transform:scaleX(-1)}
+#fx{pointer-events:none}
+#hud{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:14px;pointer-events:none}
+header,.bottom,.panel{pointer-events:auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.logo{font-weight:900;letter-spacing:.08em;text-shadow:0 0 18px #39cfff}
+.pill{font-size:12px;border:1px solid #3b607d;border-radius:999px;padding:7px 10px;background:#071326cc;color:#bcefff}
+.panel{background:var(--panel);border:1px solid #24415f;border-radius:18px;padding:12px;backdrop-filter:blur(12px);max-width:540px;width:100%;margin:0 auto}
+.status{font-size:13px;color:#b6c9dd;min-height:20px}
+.attack{font-size:23px;font-weight:850;margin:3px 0 8px}
+.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{border:1px solid #33516e;background:#102039;color:#eaf7ff;border-radius:12px;padding:11px 7px;font-weight:700;font-size:13px}
+button:active{transform:scale(.98)}
+button.primary{background:linear-gradient(135deg,#087fa8,#3454b8);border-color:#67dfff}
+button.selected{outline:2px solid var(--cyan);background:#123a55}
+.row{display:flex;gap:8px;margin-top:9px}
+.row button{flex:1}
+.hint{font-size:11px;color:#91a9c1;line-height:1.4;margin-top:9px}
+#start{position:absolute;inset:0;display:grid;place-items:center;background:#050914eF;z-index:5;padding:24px}
+.startcard{max-width:420px;width:100%;padding:24px;border:1px solid #2d577a;border-radius:22px;background:#0b172b;text-align:center}
+.startcard h1{font-size:27px;margin:0 0 8px}
+.startcard p{color:#b7c9da;font-size:14px;line-height:1.5}
+#flash{position:absolute;inset:0;pointer-events:none;opacity:0;background:white}
+.small{font-size:11px;color:#8fa9c2}
+@media(min-width:700px){#hud{padding:22px}.panel{margin:0 0 0 auto}.bottom{display:flex;justify-content:flex-end}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="fx"></canvas>
+  <div id="flash"></div>
+  <div id="hud">
+    <header>
+      <div class="logo">ANIME ATTACK <span style="color:#55dfff">AR</span></div>
+      <div class="pill" id="tracking">CAMERA OFF</div>
+    </header>
+    <div class="bottom">
+      <section class="panel">
+        <div class="status" id="status">Start the camera to begin hand tracking.</div>
+        <div class="attack" id="attackName">Choose your attack</div>
+        <div class="actions">
+          <button id="rasengan" class="selected">🌀 Rasengan</button>
+          <button id="chidori">⚡ Chidori</button>
+          <button id="fireball">🔥 Fireball</button>
+        </div>
+        <div class="row">
+          <button class="primary" id="cameraBtn">Start camera</button>
+          <button id="resetBtn">Reset effects</button>
+        </div>
+        <div class="hint" id="hint">Rasengan: make a fist and draw a small circle with your wrist. Chidori: open your palm, then thrust it upward. Fireball: open your palm and swipe sideways. Keep your hand visible.</div>
+        <div class="small" style="margin-top:8px">Prototype controls: actions are experimental and may need calibration for your camera and lighting.</div>
+      </section>
+    </div>
+  </div>
+</div>
+<div id="start">
+  <div class="startcard">
+    <div style="font-size:42px">🌀 ⚡ 🔥</div>
+    <h1>Anime Attack AR</h1>
+    <p>Turn simple one-hand movements into anime-inspired visual effects. Your camera feed is processed in this browser session.</p>
+    <button class="primary" id="begin" style="width:100%;padding:14px">Enable camera & tracking</button>
+    <p class="small">Camera permission is required. Use HTTPS or localhost. Good lighting helps tracking.</p>
+  </div>
+</div>
+<script type="module">
+import {FilesetResolver, HandLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
+const statusEl=document.querySelector("#status"), trackingEl=document.querySelector("#tracking");
+const attackName=document.querySelector("#attackName"), hint=document.querySelector("#hint");
+const startScreen=document.querySelector("#start"), flash=document.querySelector("#flash");
+let landmarker=null, stream=null, running=false, lastVideoTime=-1, selected="rasengan";
+let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=null, angleAccum=0, lastAngle=null;
+let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
+const $=id=>document.getElementById(id);
+const hints={
+ rasengan:"Rasengan: make a fist and draw a small circle with your wrist.",
+ chidori:"Chidori: open your palm, then make a quick forward/upward thrust.",
+ fireball:"Fireball: open your palm and make a quick sideways sweep."
+};
+function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
+addEventListener("resize",resize);resize();
+function setSelected(name){
+ selected=name; ["rasengan","chidori","fireball"].forEach(id=>$(id).classList.toggle("selected",id===name));
+ attackName.textContent=name[0].toUpperCase()+name.slice(1);
+ hint.textContent=hints[name];
+}
+["rasengan","chidori","fireball"].forEach(id=>$(id).addEventListener("click",()=>setSelected(id)));
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function fingerExtended(lm,tip,pip){return lm[tip].y < lm[pip].y-.015}
+function isOpen(lm){return [8,12,16,20].filter((t,i)=>fingerExtended(lm,t,[6,10,14,18][i])).length>=3}
+function isFist(lm){return [8,12,16,20].every((t,i)=>dist(lm[t],lm[[5,9,13,17][i]])<.18)}
+function palmCenter(lm){return {x:(lm[0].x+lm[5].x+lm[9].x+lm[13].x+lm[17].x)/5,y:(lm[0].y+lm[5].y+lm[9].y+lm[13].y+lm[17].y)/5}}
+// Map a video landmark to mirrored screen pixels, matching object-fit:cover.
+function toScreen(p){
+ const vw=video.videoWidth||innerWidth,vh=video.videoHeight||innerHeight;
+ const k=Math.max(innerWidth/vw,innerHeight/vh);
+ return {x:innerWidth/2+(0.5-p.x)*vw*k,y:innerHeight/2+(p.y-0.5)*vh*k};
+}
+function trigger(name,p){
+ const now=performance.now(); if(now-lastTrigger<1600)return;
+ lastTrigger=now; attackType=name; fullAttackUntil=now+650;
+ const {x,y}=toScreen(p);
+ for(let i=0;i<85;i++){
+   const a=Math.random()*Math.PI*2, speed=1+Math.random()*6;
+   particles.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,life:35+Math.random()*35,max:70,size:2+Math.random()*6,type:name});
+ }
+ flash.style.transition="none";flash.style.opacity=name==="chidori"?"0.22":"0.12";
+ setTimeout(()=>{flash.style.transition="opacity .25s";flash.style.opacity="0"},40);
+ const labels={rasengan:"RASENGAN!",chidori:"CHIDORI!",fireball:"FIREBALL JUTSU!"};
+ statusEl.textContent=labels[name]+" — movement detected";
+}
+function analyze(lm){
+ const p=palmCenter(lm), now=performance.now(), open=isOpen(lm), fist=isFist(lm);
+ handPoint=p;
+ if(prev){
+   const dx=p.x-prev.x,dy=p.y-prev.y, speed=Math.hypot(dx,dy);
+   if(selected==="chidori" && open && dy<-.095 && speed>.105) trigger("chidori",p);
+   if(selected==="fireball" && open && Math.abs(dx)>.13 && speed>.14) trigger("fireball",p);
+   if(selected==="rasengan" && fist){
+     const angle=Math.atan2(dy,dx);
+     if(lastAngle!==null){let da=angle-lastAngle;if(da>Math.PI)da-=2*Math.PI;if(da< -Math.PI)da+=2*Math.PI;angleAccum+=Math.abs(da)}
+     lastAngle=angle;
+     if(angleAccum>4.2 && speed>.018) trigger("rasengan",p);
+   } else {angleAccum=0;lastAngle=null}
+ }
+ prev=p;
+}
+async function start(){
+ $("cameraBtn").disabled=true;$("cameraBtn").textContent="Starting…";
+ try{
+   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
+   video.srcObject=stream; await video.play();
+   const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+   landmarker=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numHands:1});
+   running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera."; $("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
+ }catch(e){
+   console.error(e);statusEl.textContent="Could not start camera/tracking: "+e.message;
+   $("cameraBtn").disabled=false;$("cameraBtn").textContent="Try again";
+ }
+}
+function loop(){
+ if(!running)return;
+ if(video.readyState>=2 && video.currentTime!==lastVideoTime){
+   lastVideoTime=video.currentTime;
+   const result=landmarker.detectForVideo(video,performance.now());
+   if(result.landmarks?.length){
+     trackingEl.textContent="HAND DETECTED";
+     analyze(result.landmarks[0]);
+     lastLandmarks=result.landmarks[0];
+   }else{
+     trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
+   }
+ }
+ drawEffects();requestAnimationFrame(loop);
+}
+const connections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function drawLandmarks(lm){
+ const w=innerWidth,h=innerHeight;
+ ctx.save();ctx.lineWidth=2;ctx.strokeStyle="rgba(94,225,255,.75)";
+ for(const [a,b] of connections){ctx.beginPath();const s=toScreen(lm[a]),e=toScreen(lm[b]);ctx.moveTo(s.x,s.y);ctx.lineTo(e.x,e.y);ctx.stroke()}
+ for(const p of lm){ctx.beginPath();const q=toScreen(p);ctx.arc(q.x,q.y,3,0,Math.PI*2);ctx.fillStyle="#e8fbff";ctx.fill()}
+ ctx.restore();
+}
+function drawEffects(){
+ const w=innerWidth,h=innerHeight,now=performance.now();
+ ctx.clearRect(0,0,w,h);
+ if(lastLandmarks)drawLandmarks(lastLandmarks);
+ if(handPoint){
+   const {x,y}=toScreen(handPoint);
+   const hue=selected==="chidori"?"#8deaff":selected==="fireball"?"#ff9a42":"#54cfff";
+   ctx.save();ctx.globalCompositeOperation="lighter";
+   if(selected==="rasengan"){
+     const r=30+Math.sin(now/100)*5;
+     for(let i=0;i<4;i++){ctx.beginPath();ctx.ellipse(x,y,r+i*5,r*.55+i*3,now/180+i,0,Math.PI*2);ctx.strokeStyle=`rgba(65,205,255,${.75-i*.12})`;ctx.lineWidth=3;ctx.stroke()}
+     for(let i=0;i<8;i++){let a=now/220+i*Math.PI/4;ctx.beginPath();ctx.arc(x+Math.cos(a)*r,y+Math.sin(a)*r*.55,3,0,Math.PI*2);ctx.fillStyle="#e3ffff";ctx.fill()}
+   }else if(selected==="chidori"){
+     for(let i=0;i<9;i++){let a=now/80+i*2.4;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(a)*48,y+Math.sin(a)*48);ctx.lineTo(x+Math.cos(a+.4)*70,y+Math.sin(a+.4)*70);ctx.strokeStyle=hue;ctx.lineWidth=2+Math.random()*2;ctx.stroke()}
+     ctx.beginPath();ctx.arc(x,y,22+Math.sin(now/45)*5,0,Math.PI*2);ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.stroke();
+   }else{
+     const r=26+Math.sin(now/110)*4;
+     let g=ctx.createRadialGradient(x,y,3,x,y,r+16);g.addColorStop(0,"#fff6c4");g.addColorStop(.35,"#ffb33d");g.addColorStop(1,"rgba(255,67,15,0)");
+     ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r+16,0,Math.PI*2);ctx.fill();
+   }
+   ctx.restore();
+ }
+ if(now<fullAttackUntil && attackType){
+   ctx.save();ctx.globalCompositeOperation="lighter";
+   const progress=1-(fullAttackUntil-now)/650;
+   const x=w*.5,y=h*.48;
+   if(attackType==="rasengan"){
+     ctx.strokeStyle="#6fe5ff";ctx.lineWidth=5;for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(x,y,25+progress*150+i*8,now/150+i,now/150+i+Math.PI*1.5);ctx.stroke()}
+   }else if(attackType==="chidori"){
+     ctx.strokeStyle="#b8f4ff";ctx.lineWidth=3;
+     for(let i=0;i<28;i++){ctx.beginPath();ctx.moveTo(x+(Math.random()-.5)*w*.7,y+(Math.random()-.5)*h*.5);ctx.lineTo(x+(Math.random()-.5)*w*.9,y+(Math.random()-.5)*h*.8);ctx.stroke()}
+   }else{
+     let r=35+progress*190,g=ctx.createRadialGradient(x,y,5,x,y,r);g.addColorStop(0,"#fff6bc");g.addColorStop(.35,"#ff9b32");g.addColorStop(1,"rgba(255,60,0,0)");
+     ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+   }
+   ctx.restore();
+ }
+ for(let i=particles.length-1;i>=0;i--){
+   const p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vx*=.97;p.vy*=.97;p.life--;
+   if(p.life<=0){particles.splice(i,1);continue}
+   ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.type==="chidori"?"#baf5ff":p.type==="fireball"?"#ff8b32":"#69dcff";
+   ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
+ }
+ ctx.globalAlpha=1;
+}
+$("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
+$("resetBtn").addEventListener("click",()=>{particles=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
+setSelected("rasengan");
+</script>
+</body>
+</html>

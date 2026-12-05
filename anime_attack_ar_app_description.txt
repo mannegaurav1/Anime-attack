@@ -1,0 +1,617 @@
+ANIME ATTACK AR
+Complete App Description and Product Specification
+Version: 1.0
+Platform: Mobile-first web application (Android Chrome first)
+Document purpose: Product vision, feature requirements, interaction design, technical plan, and development roadmap
+
+======================================================================
+1. PRODUCT OVERVIEW
+======================================================================
+
+Anime Attack AR is a camera-based augmented-reality experience that lets a user perform recognizable, single-hand movements and see anime-inspired energy effects appear around their real hand. The app tracks either the left or right hand, interprets motion over time, and triggers visual effects that can be attached to the hand, expand across the screen, or travel outward as a simulated attack.
+
+The central idea is to make the user feel as though they are charging and releasing a fictional energy technique. The experience should feel responsive and playful, rather than like a collection of unrelated camera filters.
+
+The app is initially planned as a mobile-first website so it can be tested in Chrome on Android without installing a native Android application. The first target device is a mid-range Android phone, so performance and efficient rendering are important.
+
+The initial prototype uses working attack labels such as Rasengan, Chidori, and Fireball. These are familiar references for prototyping and personal experimentation. A public release should use original names, original artwork, original sound design, and original effects unless the required intellectual-property permissions have been obtained. The app is not affiliated with or endorsed by any anime studio, publisher, or franchise owner.
+
+PRODUCT PROMISE:
+"Make a simple one-hand movement. Charge an effect. Release an anime-inspired attack."
+
+======================================================================
+2. CORE PRODUCT DECISIONS
+======================================================================
+
+- Hand selection: Either hand. The app should detect whichever one hand is clearly visible.
+- Visual effects: Both hand-attached effects and full-screen/projectile effects.
+- Interaction style: A small set of deliberate single-hand actions, not multi-step ninja hand-sign sequences.
+- Camera: Live camera preview with real-time hand tracking.
+- First platform: Mobile web, with Android Chrome as the first testing environment.
+- Initial scope: Three attacks, reliable tracking, clear feedback, and a simple attack selector.
+- Later scope: More attacks, customization, sound, recording, and optional 3D effects.
+
+The first version should prioritize reliable recognition and a smooth experience over a large number of attacks.
+
+======================================================================
+3. TARGET USERS AND USE CASES
+======================================================================
+
+Primary users:
+- Anime fans who want to imitate fictional energy techniques.
+- People who enjoy camera effects and interactive AR experiences.
+- Users who want a playful demonstration to share with friends.
+
+Typical use:
+1. User opens the app.
+2. User grants camera permission.
+3. App displays the live camera feed.
+4. User chooses an attack.
+5. App detects a hand and displays tracking feedback.
+6. User performs the required movement.
+7. An energy effect appears around the hand.
+8. A release movement triggers a larger effect or projectile animation.
+9. User can reset, switch attacks, or try again.
+
+The app is for visual entertainment only. It does not create real energy, heat, electricity, fire, or physical projectiles.
+
+======================================================================
+4. MAIN APP EXPERIENCE AND SCREEN STRUCTURE
+======================================================================
+
+A. Welcome / permission screen
+- App title and short explanation.
+- "Enable camera and tracking" button.
+- Brief explanation of why camera access is needed.
+- A privacy note explaining that camera frames are processed for live tracking and are not saved or uploaded by default.
+- Helpful message if the browser does not support camera access.
+- Clear instruction to open the app through HTTPS or localhost.
+
+B. Live camera screen
+- Live camera feed occupies most of the screen.
+- Camera view is mirrored for a natural selfie-style experience.
+- A small status label shows whether the camera is off, searching for a hand, or tracking a hand.
+- Hand landmarks or a subtle tracking outline may be shown while debugging.
+- A selected attack name and short movement instruction remain visible.
+- Attack selection controls should be easy to reach with one thumb.
+- A reset button clears active effects and returns the app to its idle state.
+
+C. Attack selection
+- Three initial attack options: Rasengan, Chidori, and Fireball.
+- Each option has an icon or thumbnail, name, and concise instruction.
+- The selected attack is visually highlighted.
+- Changing attacks resets the previous gesture state so an old movement does not accidentally trigger the new attack.
+
+D. Attack feedback
+- A short charging animation should appear when the app recognizes the start of the intended action.
+- The effect should intensify as the user continues the action, where appropriate.
+- A release action triggers a larger animation.
+- Visual and optional sound feedback should confirm successful activation.
+- A short cooldown prevents one movement from triggering many attacks.
+
+E. Help / calibration screen (planned)
+- Demonstrates the movement for each attack.
+- Shows a live hand landmark preview.
+- Allows sensitivity adjustment.
+- Explains camera positioning, lighting, and distance.
+- Offers a way to test movement without launching the full-screen attack.
+
+======================================================================
+5. INITIAL ATTACK DESIGN
+======================================================================
+
+The movements below are proposed interaction designs. They must be tested with real users and tuned to avoid accidental activation. The app should not require the user to perform exact anime hand seals.
+
+ATTACK 1: RASENGAN (working name)
+Visual identity:
+- Blue or cyan rotating energy sphere.
+- Swirling rings, curved energy trails, and small particles.
+- The sphere appears close to the palm and follows the hand.
+- On release, a larger energy orb or expanding shockwave travels outward.
+
+Proposed single-hand action:
+1. User forms a relaxed cupped-hand or fist-like pose.
+2. User makes a small circular wrist/hand movement.
+3. The app detects a sustained circular movement and begins charging.
+4. The effect grows while the movement continues.
+5. User makes a deliberate forward thrust to release.
+
+Recognition requirements:
+- Detect the hand and estimate a stable palm centre.
+- Track the palm centre across consecutive video frames.
+- Estimate circular movement from the path and direction changes.
+- Require a minimum amount of movement and a minimum confidence/time window.
+- Distinguish a deliberate circle from ordinary hand movement.
+- Use the forward thrust as a separate release event.
+
+ATTACK 2: CHIDORI (working name)
+Visual identity:
+- Bright blue-white electrical arcs around the hand.
+- Small sparks and branching lightning lines.
+- A concentrated glow near the palm or fingertips.
+- On release, a fast streak or lightning burst moves forward.
+
+Proposed single-hand action:
+1. User opens the hand or extends the fingers in a comfortable pose.
+2. User briefly holds the hand steady to begin charging.
+3. User makes a deliberate forward thrust.
+4. The app releases the lightning effect.
+
+Recognition requirements:
+- Detect an open-hand pose with sufficient confidence.
+- Require a short hold to avoid accidental charging.
+- Track a quick forward movement.
+- Require the hand to move a minimum distance in a short time window.
+- Apply a cooldown after activation.
+
+ATTACK 3: FIREBALL (working name)
+Visual identity:
+- Orange, amber, and yellow flame-like energy.
+- A warm glow around the palm.
+- Flame particles and a short expanding burst.
+- On release, a simulated fireball travels away from the hand.
+
+Proposed single-hand action:
+1. User opens the palm.
+2. User makes a deliberate sideways sweep or a selected release movement.
+3. The app recognizes the movement and creates a flame burst.
+4. A projectile animation travels across the screen.
+
+Recognition requirements:
+- Detect an open-hand pose.
+- Track direction and speed of movement.
+- Require a minimum movement distance and speed.
+- Avoid activation from small idle movements.
+- Apply cooldown and provide visible confirmation.
+
+Important interaction design note:
+The exact action-to-attack mapping is not final. It should be adjustable after testing. Avoid assigning the same movement to multiple attacks unless the user can clearly distinguish them. Consider using a short "ready" pose followed by a distinct movement when two attacks otherwise overlap.
+
+======================================================================
+6. HAND TRACKING AND GESTURE RECOGNITION
+======================================================================
+
+The app should track either hand, not require a specific left or right hand. The first release can track one hand at a time. If both hands appear, it should choose the clearest or most stable hand and avoid rapidly switching between them.
+
+Recommended tracking technology:
+- MediaPipe Hand Landmarker for browser-based hand landmark detection.
+- The model estimates 21 landmarks per detected hand.
+- JavaScript receives landmark coordinates and processes them over time.
+- Canvas 2D or WebGL renders tracking overlays and effects.
+
+Landmark processing:
+- Identify wrist, palm, finger joints, and fingertips.
+- Calculate a palm-centre point for effect placement.
+- Estimate hand openness using finger joint relationships.
+- Estimate movement direction and speed using landmark changes over time.
+- Smooth noisy coordinates to reduce jitter.
+- Track a short history of positions for motion recognition.
+- Handle temporary tracking loss without immediately triggering an attack.
+
+Recognition should be based on a sequence of frames, not a single still image. A robust system should use:
+- Pose confidence.
+- Movement distance.
+- Movement direction.
+- Movement speed.
+- Movement duration.
+- Temporal pattern.
+- Cooldown state.
+
+False-positive prevention:
+- Require a deliberate movement threshold.
+- Use a short neutral/reset period between activations.
+- Ignore small movements while the hand is idle.
+- Require stable tracking before accepting an action.
+- Do not trigger if the hand is partly outside the camera frame.
+- Provide a sensitivity setting after the basic system is reliable.
+
+Tracking feedback:
+- "Camera off"
+- "Looking for hand"
+- "Hand detected"
+- "Ready"
+- "Charging"
+- "Attack released"
+- "Tracking lost — bring your hand back into view"
+
+======================================================================
+7. VISUAL EFFECTS AND AR PRESENTATION
+======================================================================
+
+The app has two complementary visual layers.
+
+A. Hand-attached effects
+- Effects are positioned relative to the palm or wrist.
+- They move with the tracked hand.
+- Their size can respond to charging progress.
+- Their rotation can respond to wrist or hand movement.
+- They should be smoothed to avoid jitter.
+- They should remain visually anchored even when the hand moves around the frame.
+
+B. Full-screen effects
+- Energy burst, flash, shockwave, or impact overlay.
+- A projectile can travel from the hand's release position toward the edge of the screen.
+- Short screen shake may be used sparingly.
+- Particles and trails should communicate direction and force.
+- Full-screen effects should not hide the camera feed for too long.
+
+Effect lifecycle:
+1. Idle: no attack effect, only subtle tracking.
+2. Ready: small glow or visual cue.
+3. Charging: effect appears and grows.
+4. Release: a burst or projectile begins.
+5. Impact: optional screen-wide flash, particles, or shockwave.
+6. Cooldown: effect fades and the app returns to ready state.
+
+Visual quality goals:
+- Effects should feel connected to the hand rather than floating randomly.
+- Use consistent colors and motion language for each attack.
+- Use layered particles, gradients, trails, and animated shapes.
+- Prioritize smooth animation on mid-range Android phones.
+- Keep effects readable in both bright and dim environments.
+- Avoid excessive flashing or strobing.
+
+Initial implementation can use Canvas 2D. More advanced versions can use WebGL or Three.js for 3D effects. A true spatial AR experience with depth and occlusion is a later enhancement, not a requirement for the first prototype.
+
+======================================================================
+8. SOUND AND HAPTIC FEEDBACK
+======================================================================
+
+Planned sound categories:
+- Soft energy hum while charging.
+- Rising or intensifying charge sound.
+- Distinct release sound for each attack.
+- Short impact or burst sound.
+- Optional interface click sounds.
+
+Requirements:
+- Sound is optional and can be muted.
+- Start audio only after a user interaction, in line with browser autoplay restrictions.
+- Provide volume control.
+- Use original or properly licensed sound assets.
+- Do not use copyrighted anime audio in a public release without permission.
+
+Haptics:
+- Optional short vibration on successful release, if supported by the browser and device.
+- Haptics must be optional and must not be essential to understanding the interface.
+
+======================================================================
+9. USER INTERFACE AND CONTROLS
+======================================================================
+
+Primary controls:
+- Enable camera.
+- Select attack.
+- Reset effects.
+- Mute/unmute sound.
+- Open help/calibration.
+- Switch camera, if a suitable rear camera mode is later supported.
+
+Interface principles:
+- Mobile-first layout.
+- Large touch targets.
+- High contrast text and controls.
+- Minimal clutter over the camera view.
+- Controls should remain reachable with one hand.
+- Attack instructions should be short and visible.
+- Show clear permission and error messages.
+- Avoid requiring a keyboard.
+
+Camera behavior:
+- Front-facing camera is the default because users usually want to see themselves.
+- Mirror the preview for natural movement.
+- Ensure landmark coordinates and effect coordinates use the same mirrored coordinate system.
+- Handle browser orientation changes and resizing.
+- Stop camera tracks when the user leaves the camera experience or explicitly turns the camera off.
+
+======================================================================
+10. TECHNICAL ARCHITECTURE
+======================================================================
+
+Recommended first-version stack:
+- HTML: page structure.
+- CSS: responsive mobile interface.
+- JavaScript: app state, camera flow, gesture recognition.
+- MediaDevices getUserMedia: camera access.
+- MediaPipe Tasks Vision / Hand Landmarker: hand tracking.
+- Canvas 2D: initial visual effects and landmark overlays.
+- WebGL or Three.js: future advanced effects.
+- Optional Web Audio API: sound playback and simple audio effects.
+
+High-level processing pipeline:
+1. Browser requests camera permission.
+2. Camera stream is attached to a video element.
+3. Each available video frame is passed to the hand landmark detector.
+4. Detector returns hand landmarks and confidence information.
+5. The app chooses the most stable visible hand.
+6. Landmark coordinates are smoothed and stored in a short motion history.
+7. Gesture logic evaluates pose and movement over time.
+8. A state machine decides whether the app is idle, ready, charging, releasing, or cooling down.
+9. The selected attack effect is rendered at the hand position.
+10. Release effects are rendered across the screen.
+
+Suggested modules:
+- camera-manager.js: permissions, camera setup, start/stop, errors.
+- hand-tracker.js: MediaPipe setup and landmark results.
+- hand-selection.js: choose either visible hand and manage tracking loss.
+- motion-analyzer.js: smoothing, speed, direction, circular movement.
+- gesture-recognizer.js: identify attack actions.
+- attack-controller.js: charging/release/cooldown state machine.
+- effects-renderer.js: hand effects, particles, projectiles, screen effects.
+- audio-manager.js: sound and mute controls.
+- ui-controller.js: buttons, status labels, help, settings.
+
+The first prototype may keep these modules in one HTML file for convenience. As the project grows, separate files should be used for easier maintenance.
+
+======================================================================
+11. CAMERA PERMISSIONS, HOSTING, AND BROWSER REQUIREMENTS
+======================================================================
+
+Camera access is a major platform requirement.
+
+- Browser camera access normally requires a secure context: HTTPS or localhost.
+- Opening a downloaded HTML file through a content:// address or file:// path may not allow camera access.
+- A downloaded file opened through Android's file manager is not a reliable way to run this app.
+- For remote mobile testing, host the app on an HTTPS site.
+- GitHub Pages is one possible free static hosting option.
+- The camera prompt should appear after the user taps the explicit enable-camera button.
+- If permission was previously denied, show clear instructions for changing the website's camera permission in Chrome settings.
+- If camera access is blocked by browser policy, show a useful explanation instead of silently failing.
+
+The app should check:
+- navigator.mediaDevices availability.
+- getUserMedia availability.
+- Camera permission errors.
+- Whether the browser supports the required JavaScript and WebAssembly features.
+- Whether the hand-tracking model can load.
+- Whether the camera stream has started.
+
+Do not claim that the app works on every browser or phone until it has been tested.
+
+======================================================================
+12. PRIVACY AND DATA HANDLING
+======================================================================
+
+Privacy-first default:
+- Request camera access only after the user taps the enable button.
+- Use the camera feed for live tracking.
+- Do not record, save, or upload video by default.
+- Do not add face recognition or identity recognition.
+- Do not store hand movement history beyond what is needed for short-term gesture detection.
+- Stop camera tracks when the user exits or turns off the camera.
+- Explain clearly if any future feature records or uploads media.
+- If screenshots or recordings are added later, require a separate explicit user action and explain where the files are stored.
+
+The app should not imply that camera data is private merely because the interface says so. The implementation and hosting setup must actually follow the stated data-handling behavior.
+
+======================================================================
+13. PERFORMANCE AND DEVICE COMPATIBILITY
+======================================================================
+
+First target:
+- Android phone.
+- Chrome browser.
+- Mid-range hardware, including the Samsung Galaxy A25 as an initial test device.
+
+Performance goals:
+- Responsive camera preview.
+- Stable tracking at a practical frame rate.
+- Smooth effects without excessive battery drain.
+- Avoid unnecessary processing when no hand is visible.
+- Limit particle count and expensive visual calculations.
+- Use a lower processing resolution if the device struggles.
+- Avoid loading multiple heavy models at once.
+- Handle device heating and battery usage sensibly during long sessions.
+
+Fallback behavior:
+- If GPU delegate is unavailable, attempt a supported CPU fallback.
+- If model loading fails, display an error and allow retry.
+- If tracking performance is poor, reduce processing resolution or effect complexity.
+- If the camera is unavailable, explain the problem and provide a retry control.
+
+======================================================================
+14. ERROR STATES AND EDGE CASES
+======================================================================
+
+The app must handle:
+- User denies camera permission.
+- User has no camera available.
+- Another app is using the camera.
+- Page is not served over HTTPS or localhost.
+- Hand is too far away or too close.
+- Hand is partially outside the frame.
+- Lighting is too dark.
+- Background is visually cluttered.
+- Tracking is temporarily lost.
+- Both hands are visible.
+- User switches attacks while charging.
+- Browser tab becomes inactive.
+- Phone rotates between portrait and landscape.
+- Internet connection is lost while loading the tracking model.
+- Low memory or slow rendering performance.
+
+The app should show plain-language messages and a retry option where appropriate.
+
+======================================================================
+15. SAFETY AND COMFORT
+======================================================================
+
+- Movements should be comfortable and low-impact.
+- Do not require forceful punching, striking objects, or dangerous body movements.
+- Users should have clear space around them while moving their hand.
+- The app should describe attacks as visual simulations only.
+- Avoid intense flashing, prolonged screen shake, or excessive visual clutter.
+- Include a reduced-effects option in a later release.
+- Avoid instructions that encourage users to aim movements at another person.
+- Do not make claims that the effects are physically real.
+
+======================================================================
+16. DEVELOPMENT ROADMAP
+======================================================================
+
+PHASE 1 — Camera and hand tracking
+Goals:
+- Host the app on HTTPS.
+- Confirm camera permission works on Android Chrome.
+- Show the camera preview.
+- Detect either hand.
+- Display landmarks and hand-detected status.
+Completion criteria:
+- Camera starts after user permission.
+- Hand is detected in ordinary indoor lighting.
+- Tracking status changes correctly when the hand enters or leaves the frame.
+
+PHASE 2 — Gesture recognition
+Goals:
+- Implement reliable pose and motion analysis.
+- Add movement smoothing.
+- Add attack state machine.
+- Add cooldown and false-positive prevention.
+Completion criteria:
+- Each initial action can be triggered deliberately.
+- Ordinary idle movement rarely triggers attacks.
+- Switching attacks resets the previous recognition state.
+
+PHASE 3 — Hand-attached effects
+Goals:
+- Add Rasengan-style orb.
+- Add Chidori-style lightning.
+- Add Fireball-style flame effect.
+- Anchor effects to the palm.
+Completion criteria:
+- Effects follow the hand without excessive jitter.
+- Each attack has a distinct visual identity.
+- Charging feedback is visible.
+
+PHASE 4 — Full-screen release effects
+Goals:
+- Add projectiles, bursts, trails, and impact effects.
+- Add release animation.
+- Add optional screen shake and flash.
+Completion criteria:
+- A release animation begins from the user's hand position.
+- Projectile direction is consistent with the release movement.
+- The app returns to ready state after the animation.
+
+PHASE 5 — Polish and customization
+Goals:
+- Add sound controls.
+- Add sensitivity and calibration settings.
+- Add camera controls and help.
+- Improve performance on target phones.
+Completion criteria:
+- App is usable without developer instructions.
+- Errors are understandable.
+- Performance is acceptable on the target device.
+
+PHASE 6 — Expansion
+Possible additions:
+- More original attacks and elemental styles.
+- Attack customization and color themes.
+- Combo sequences using multiple single-hand actions.
+- Practice mode and gesture tutorial.
+- User-selected sound packs.
+- Optional recording/export, with explicit permission.
+- More advanced 3D effects and depth-aware AR.
+- Native Android wrapper if browser limitations become restrictive.
+
+======================================================================
+17. TESTING PLAN
+======================================================================
+
+Test environments:
+- Android Chrome on the target phone.
+- A second Android phone if available.
+- Desktop Chrome for development and debugging.
+- Different lighting conditions and backgrounds.
+
+Test cases:
+1. First-time camera permission.
+2. Camera permission denied and then enabled in settings.
+3. Hand enters and leaves the frame.
+4. Left hand only.
+5. Right hand only.
+6. Both hands visible.
+7. Hand close to camera.
+8. Hand farther from camera.
+9. Slow deliberate action.
+10. Fast action.
+11. Random movement that should not trigger.
+12. Attack switched during a charge.
+13. Camera stopped and restarted.
+14. Phone rotated.
+15. Model loading failure.
+16. Weak performance and CPU fallback.
+
+Measure:
+- Time from camera start to first hand detection.
+- Approximate tracking smoothness.
+- Correct activation rate.
+- Accidental activation rate.
+- Time from release action to visual effect.
+- Frame rate and battery/heat behavior.
+
+Do not consider gesture recognition complete merely because it works once. Test each action repeatedly, with different users and lighting.
+
+======================================================================
+18. SUCCESS CRITERIA FOR THE FIRST RELEASE
+======================================================================
+
+The MVP is successful when:
+- The website opens on Android Chrome over HTTPS.
+- The user can grant camera access.
+- The app detects either hand.
+- The app clearly communicates tracking status.
+- Three attack options are available.
+- Each attack has a distinct single-hand action.
+- Hand-attached effects follow the detected hand.
+- A deliberate release creates a full-screen or projectile effect.
+- Accidental activations are reasonably limited.
+- The user can reset effects and switch attacks.
+- The camera can be stopped.
+- The app explains permission and tracking errors.
+- No camera recording or upload occurs by default.
+
+======================================================================
+19. CURRENT PROTOTYPE STATUS
+======================================================================
+
+The initial prototype is a single HTML file and demonstrates the basic direction:
+- Mobile-oriented interface.
+- Front camera preview.
+- MediaPipe hand landmark tracking.
+- Either-hand intent (one detected hand at a time).
+- Attack selector for Rasengan, Chidori, and Fireball.
+- Basic movement thresholds.
+- Simple Canvas effects attached to the hand.
+- Simple full-screen burst effects.
+- Reset control and status text.
+
+Known limitations of the early prototype:
+- The gesture rules are experimental and are not yet calibrated.
+- Circular-motion detection needs refinement.
+- The initial effects are 2D approximations, not full 3D AR.
+- The app may require HTTPS hosting before camera permission works.
+- Browser, model-loading, and device-performance behavior need testing.
+- The initial attack movement instructions may change after real-world tests.
+- Sound, settings, calibration, and a complete help screen are not yet implemented.
+
+The current prototype should be treated as a proof of concept, not a finished app.
+
+======================================================================
+20. LONG-TERM PRODUCT VISION
+======================================================================
+
+The long-term goal is a polished interactive AR playground where the user can:
+- Choose an attack style.
+- Learn a simple one-hand action.
+- Charge an effect through controlled movement.
+- Release a visually satisfying attack.
+- See the effect remain aligned with their hand.
+- Customize colors, intensity, and sound.
+- Unlock or create additional original techniques.
+- Use a practice mode to improve gesture recognition.
+
+The most important design principle is responsiveness: the effect should appear to understand the user's movement. A small number of well-recognized actions with excellent visual feedback will be better than dozens of unreliable gestures.
+
+END OF SPECIFICATION
