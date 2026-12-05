@@ -21,13 +21,14 @@ header{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .panel{background:var(--panel);border:1px solid #24415f;border-radius:18px;padding:12px;backdrop-filter:blur(12px);max-width:540px;width:100%;margin:0 auto}
 .status{font-size:13px;color:#b6c9dd;min-height:20px}
 .attack{font-size:23px;font-weight:850;margin:3px 0 8px}
-.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.actions{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 button{border:1px solid #33516e;background:#102039;color:#eaf7ff;border-radius:12px;padding:11px 7px;font-weight:700;font-size:13px}
 button:active{transform:scale(.98)}
 button.primary{background:linear-gradient(135deg,#087fa8,#3454b8);border-color:#67dfff}
 button.selected{outline:2px solid var(--cyan);background:#123a55}
 .row{display:flex;gap:8px;margin-top:9px}
 .row button{flex:1}
+.actions button{padding:9px 7px}
 .hint{font-size:11px;color:#91a9c1;line-height:1.4;margin-top:9px}
 #start{position:absolute;inset:0;display:grid;place-items:center;background:#050914eF;z-index:5;padding:24px}
 .startcard{max-width:420px;width:100%;padding:24px;border:1px solid #2d577a;border-radius:22px;background:#0b172b;text-align:center}
@@ -56,14 +57,14 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
           <button id="rasengan" class="selected">🌀 Rasengan</button>
           <button id="chidori">⚡ Chidori</button>
           <button id="fireball">🔥 Fireball</button>
+          <button id="limitless">🟣 Purple</button>
         </div>
         <div class="row">
           <button class="primary" id="cameraBtn">Start camera</button>
           <button id="flipBtn">🔄 Back camera</button>
           <button id="resetBtn">Reset effects</button>
         </div>
-        <div class="hint" id="hint">Rasengan: make a fist, draw circles, then push toward the camera.</div>
-        <div class="small" style="margin-top:8px">Prototype controls: actions are experimental and may need calibration for your camera and lighting.</div>
+        <div class="hint" id="hint">Rasengan: make a fist, open your palm to grow the sphere, then push toward the camera.</div>
       </section>
     </div>
   </div>
@@ -96,18 +97,19 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: make a fist, draw circles, then push toward the camera.",
+ rasengan:"Rasengan: make a fist, open your palm to grow the sphere, then push toward the camera.",
+ limitless:"Purple: raise 1 finger (Red), add a 2nd (Blue), touch the two tips together, then push or open your hand.",
  chidori:"Chidori: hold your open palm still, then push toward the camera.",
  fireball:"Fireball: hold your open palm still, then swipe sideways."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
 function setSelected(name){
- selected=name; if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball"].forEach(id=>$(id).classList.toggle("selected",id===name));
- attackName.textContent=name[0].toUpperCase()+name.slice(1);
+ selected=name; if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball","limitless"].forEach(id=>$(id).classList.toggle("selected",id===name));
+ attackName.textContent=name==="limitless"?"Hollow Purple":name[0].toUpperCase()+name.slice(1);
  hint.textContent=hints[name];
 }
-["rasengan","chidori","fireball"].forEach(id=>$(id).addEventListener("click",()=>setSelected(id)));
+["rasengan","chidori","fireball","limitless"].forEach(id=>$(id).addEventListener("click",()=>setSelected(id)));
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
 // Distances from the wrist, so poses work at any hand angle and distance.
 function extendedCount(lm){return [[8,6],[12,10],[16,14],[20,18]].filter(([t,p])=>pdist(lm[t],lm[0])>pdist(lm[p],lm[0])*1.12).length}
@@ -127,11 +129,11 @@ function trigger(name,p){
  const {x,y}=toScreen(p);
  flash.style.transition="none";flash.style.opacity=name==="chidori"?"0.22":"0.12";
  setTimeout(()=>{flash.style.transition="opacity .25s";flash.style.opacity="0"},40);
- const labels={rasengan:"RASENGAN!",chidori:"CHIDORI!",fireball:"FIREBALL JUTSU!"};
+ const labels={rasengan:"RASENGAN!",chidori:"CHIDORI!",fireball:"FIREBALL JUTSU!",purple:"HOLLOW PURPLE!"};
  statusEl.textContent=labels[name]+" — movement detected";
 }
-let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null;
-function resetGesture(){history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
+let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null, armedUntil=0, fistTime=0, stage=0;
+function resetGesture(){armedUntil=fistTime=stage=0;history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
 // idle -> charging -> ready -> release -> cooldown
 function analyze(lm){
  const p=palmCenter(lm), now=performance.now();
@@ -145,17 +147,23 @@ function analyze(lm){
  const grow=size/old.size, ready=now<readyUntil;
  if(selected==="rasengan"){
    if(isFist(lm)){
-     if(!anchor)anchor={x:p.x,y:p.y};
-     const mx=p.x-anchor.x,my=p.y-anchor.y;
-     if(Math.hypot(mx,my)>.025){
-       const h=Math.atan2(my,mx);
-       if(heading!==null){let d=h-heading;d=Math.atan2(Math.sin(d),Math.cos(d));turn=Math.abs(d)<1.6?turn+d:0}
-       heading=h;anchor={x:p.x,y:p.y};
-     }
-     charge=Math.min(1,Math.abs(turn)/5);
-     if(charge>=1)readyUntil=now+1500;
-   }else if(!ready){charge=0;turn=0;heading=null;anchor=null}
-   if(ready&&grow>1.18)return release("rasengan",p);
+     fistTime+=dt;if(fistTime>300)armedUntil=now+1500;
+     if(!ready)charge=0;
+   }else if(isOpen(lm)){
+     fistTime=0;
+     if(now<armedUntil){armedUntil=now+600;charge=Math.min(1,charge+dt/1000);if(charge>=1)readyUntil=now+1800}
+     else if(!ready)charge=0;
+   }
+   if(ready&&isOpen(lm)&&grow>1.18)return release("rasengan",p);
+ }else if(selected==="limitless"){
+   const up=i=>pdist(lm[i],lm[0])>pdist(lm[i-2],lm[0])*1.15;
+   const index=up(8),middle=up(12),others=up(16)||up(20);
+   if(ready&&(grow>1.18||(index&&middle&&up(16)&&up(20))))return release("purple",p);
+   if(index&&!middle&&!others){stage=1;if(!ready)charge=0}
+   else if(index&&middle&&!others){
+     if(pdist(lm[8],lm[12])<size*.32){if(stage>=2){stage=3;charge=Math.min(1,charge+dt/900);if(charge>=1)readyUntil=now+2000}}
+     else{stage=2;if(!ready)charge=0}
+   }else if(!ready){stage=0;charge=0}
  }else{
    if(isOpen(lm)){
      if(Math.hypot(dx,dy)<.05&&Math.abs(grow-1)<.1)charge=Math.min(1,charge+dt/(selected==="chidori"?700:350));
@@ -165,8 +173,9 @@ function analyze(lm){
    if(ready&&selected==="chidori"&&grow>1.2)return release("chidori",p);
    if(ready&&selected==="fireball"&&Math.abs(dx)>.18&&Math.abs(dx)>Math.abs(dy)*1.4)return release("fireball",p);
  }
- if(now<readyUntil)statusEl.textContent=selected==="fireball"?"Ready: swipe sideways!":"Ready: push your hand toward the camera!";
- else{if(readyUntil)charge=0,turn=0,readyUntil=0;statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected]}
+ if(selected==="limitless"&&now>=readyUntil)statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
+ else if(now<readyUntil)statusEl.textContent=selected==="fireball"?"Ready: swipe sideways!":"Ready: push your hand toward the camera!";
+ else if(selected!=="limitless"){if(readyUntil)charge=0,turn=0,readyUntil=0;statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected]}
 }
 function release(name,p){const a=history[0]||p;motion={x:(p.x-a.x)*(facing==="user"?-1:1),y:p.y-a.y};resetGesture();trigger(name,p)}
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
@@ -226,7 +235,7 @@ function drawLandmarks(lm){
  for(const p of lm){ctx.beginPath();const q=toScreen(p);ctx.arc(q.x,q.y,3,0,Math.PI*2);ctx.fillStyle="#e8fbff";ctx.fill()}
  ctx.restore();
 }
-const COLORS={rasengan:["#ffffff","#7fe9ff","#1668ff"],chidori:["#ffffff","#bdf3ff","#5a6bff"],fireball:["#fffbe0","#ffb02e","#ff2d00"]};
+const COLORS={red:["#ffffff","#ff4a4a","#c4001c"],blue:["#ffffff","#58a6ff","#1226ff"],purple:["#ffffff","#d28bff","#6a00ff"],limitless:["#ffffff","#d28bff","#6a00ff"],rasengan:["#ffffff","#7fe9ff","#1668ff"],chidori:["#ffffff","#bdf3ff","#5a6bff"],fireball:["#fffbe0","#ffb02e","#ff2d00"]};
 function glow(x,y,r,type,alpha=1){
  const c=COLORS[type],g=ctx.createRadialGradient(x,y,0,x,y,r);
  g.addColorStop(0,c[0]);g.addColorStop(.25,c[1]);g.addColorStop(.6,c[2]+"88");g.addColorStop(1,c[2]+"00");
@@ -236,18 +245,36 @@ function bolt(x1,y1,x2,y2,j,width){
  const pts=[[x1,y1]];for(let i=1;i<7;i++)pts.push([x1+(x2-x1)*i/7+(Math.random()-.5)*j,y1+(y2-y1)*i/7+(Math.random()-.5)*j]);pts.push([x2,y2]);
  for(const [w,c] of [[width*4,"rgba(70,110,255,.25)"],[width*2,"rgba(130,220,255,.6)"],[width*.7,"#fff"]]){ctx.lineWidth=w;ctx.strokeStyle=c;ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke()}
 }
+// Looping 4x4 effect sheets rendered in Blender (see blender_effects.py).
+// The sheets have black backgrounds, so brightness becomes transparency.
+function cutout(img){
+ const c=document.createElement("canvas");c.width=img.naturalWidth;c.height=img.naturalHeight;
+ const g=c.getContext("2d");g.drawImage(img,0,0);const d=g.getImageData(0,0,c.width,c.height),p=d.data;
+ for(let i=0;i<p.length;i+=4){const m=Math.max(p[i],p[i+1],p[i+2]);if(m<7){p[i+3]=0;continue}const k=255/m;p[i]*=k;p[i+1]*=k;p[i+2]*=k;p[i+3]=m-6}
+ g.putImageData(d,0,0);return c;
+}
+const SHEETS={};for(const n of ["rasengan","red","blue","purple","fire"]){const im=new Image();im.onload=()=>SHEETS[n]=cutout(im);im.src="./fx/"+n+".jpg"}
+function sprite(name,x,y,r,t,spin){
+ const im=SHEETS[name];if(!im)return glow(x,y,r*2,name==="fire"?"fireball":name);
+ const c=im.width/4,pos=t/70,i=Math.floor(pos)%16,mix=pos%1,base=ctx.globalAlpha,d=r*3.6;
+ ctx.save();ctx.translate(x,y);ctx.rotate(spin);
+ for(const [k,al] of [[i,1-mix],[(i+1)%16,mix]]){ctx.globalAlpha=base*al;ctx.drawImage(im,k%4*c,Math.floor(k/4)*c,c,c,-d/2,-d/2,d,d)}
+ ctx.restore();ctx.globalAlpha=base;
+}
 function orb(type,x,y,r,t){
- glow(x,y,r*2.3,type,.9);
  if(type==="rasengan"){
-   for(let i=0;i<14;i++){const a=t/(90+i*7)+i*1.7;ctx.strokeStyle=`rgba(${150+i*7},240,255,.75)`;ctx.lineWidth=1+i%3;ctx.beginPath();ctx.ellipse(x,y,r*(1-i%4*.12),r*(.2+i%5*.17),a*.6+i,a,a+3.6);ctx.stroke()}
-   for(let k=0;k<4;k++){ctx.strokeStyle="rgba(200,245,255,.55)";ctx.lineWidth=3;ctx.beginPath();for(let i=0;i<=20;i++){const q=i/20,a=t/110+k*1.571+q*2.6,d=r*(1+q*.9);ctx.lineTo(x+Math.cos(a)*d,y+Math.sin(a)*d*.7)}ctx.stroke()}
-   glow(x,y,r*.8,type);
+   sprite("rasengan",x,y,r,t,t/260);sprite("rasengan",x,y,r*.72,t+500,-t/170);
+   for(let i=0;i<7;i++){const a=t/(90+i*9)+i*1.7;ctx.strokeStyle="rgba(190,245,255,.6)";ctx.lineWidth=1+i%2;ctx.beginPath();ctx.ellipse(x,y,r*1.05,r*(.2+i%4*.2),a*.6+i,a,a+2.6);ctx.stroke()}
  }else if(type==="chidori"){
+   sprite("blue",x,y,r*.85,t*2,t/90);
    for(let i=0;i<11;i++){const a=Math.random()*7,d=r*(1.3+Math.random()*1.8);bolt(x,y,x+Math.cos(a)*d,y+Math.sin(a)*d,r*.7,1.4)}
-   glow(x,y,r*(.8+Math.random()*.25),type);
+   glow(x,y,r*(.6+Math.random()*.2),type);
+ }else if(type==="fireball"){
+   sprite("fire",x,y,r*1.15,t,t/400);sprite("fire",x,y,r*.8,t+560,-t/300);glow(x,y,r*.7,type);
  }else{
-   for(let i=0;i<22;i++){const q=(t/500+i*.137)%1,a=i*2.4+t/600;glow(x+Math.cos(a)*r*(1-q*.5)+Math.sin(t/90+i)*4,y+Math.sin(a)*r*.5-q*r*2.4,r*.75*(1-q)+2,type,1-q)}
-   glow(x,y,r*(1+Math.sin(t/60)*.07),type);
+   const n=type==="limitless"?"purple":type;
+   sprite(n,x,y,r,t,(n==="red"?-1:1)*t/220);sprite(n,x,y,r*.7,t+400,(n==="red"?1:-1)*t/160);
+   if(n==="purple")for(let i=0;i<5;i++){const a=Math.random()*7;bolt(x,y,x+Math.cos(a)*r*2,y+Math.sin(a)*r*2,r*.5,.8)}
  }
 }
 function spark(x,y,type,speed,n){
@@ -266,8 +293,18 @@ function drawEffects(){
    const t=toScreen(handPoint),a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]);
    smooth=smooth?{x:smooth.x+(t.x-smooth.x)*.4,y:smooth.y+(t.y-smooth.y)*.4}:t;
    const base=Math.max(18,Math.min(70,Math.hypot(a.x-m.x,a.y-m.y)*.45)),r=base*(.55+charge*.75)*(now-lastTrigger<900?.4:1);
-   orb(selected,smooth.x,smooth.y,r,now);
-   if(charge>.05){
+   if(selected==="limitless"){
+     const i=toScreen(lastLandmarks[8]),j=toScreen(lastLandmarks[12]);
+     if(stage===1||stage===2)orb("red",i.x,i.y-12,base*.55,now);
+     if(stage===2)orb("blue",j.x,j.y-12,base*.55,now);
+     if(stage===3||now<readyUntil){
+       const mx=(i.x+j.x)/2,my=Math.min(i.y,j.y)-base*.8,gap=(1-charge)*base*1.8;
+       if(charge<1){orb("red",mx-gap*Math.cos(now/110),my-gap*Math.sin(now/110),base*.45,now);orb("blue",mx+gap*Math.cos(now/110),my+gap*Math.sin(now/110),base*.45,now)}
+       if(charge>.35)orb("purple",mx,my,base*(.3+charge*.9),now);
+       smooth={x:mx,y:my};
+     }
+   }else if(selected!=="rasengan"||charge>.05||now<readyUntil)orb(selected,smooth.x,smooth.y,r,now);
+   if(charge>.05&&selected!=="limitless"){
      const an=Math.random()*7,d=r*3.5;particles.length<260&&particles.push({x:smooth.x+Math.cos(an)*d,y:smooth.y+Math.sin(an)*d,vx:-Math.cos(an)*d/18,vy:-Math.sin(an)*d/18,life:17,max:17,size:2.5,type:selected});
      ctx.strokeStyle=COLORS[selected][1];ctx.lineWidth=4;ctx.beginPath();ctx.arc(smooth.x,smooth.y,r*2,-1.571,-1.571+charge*6.283);ctx.stroke();
    }
@@ -275,6 +312,7 @@ function drawEffects(){
  if(attackType&&now<fullAttackUntil&&fired!==fullAttackUntil){
    fired=fullAttackUntil;const o=smooth||{x:w/2,y:h/2};let dx=0,dy=0;
    if(attackType==="fireball"){dx=Math.sign(motion.x)||1;dy=motion.y*1.5}
+   if(attackType==="purple")shake=45;
    shots.push({type:attackType,t:now,x:o.x,y:o.y,dx,dy});shake=26;spark(o.x,o.y,attackType,9,60);
  }
  shots=shots.filter(q=>now-q.t<1300);
