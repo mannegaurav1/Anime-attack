@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Anime Attack AR — Prototype</title>
 <style>
-:root{color-scheme:dark;--cyan:#55dfff;--panel:rgba(10,16,32,.82)}
+:root{color-scheme:dark;--cyan:#55dfff;--panel:rgba(10,16,32,.9)}
 *{box-sizing:border-box}
 body{margin:0;background:#050914;color:#eef7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
 #stage{touch-action:none;user-select:none;position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#15284a,#050914 65%)}
@@ -19,7 +19,7 @@ header,.bottom,.panel{pointer-events:auto}
 header{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .logo{font-weight:900;letter-spacing:.08em;text-shadow:0 0 18px #39cfff}
 .pill{font-size:12px;border:1px solid #3b607d;border-radius:999px;padding:7px 10px;background:#071326cc;color:#bcefff}
-.panel{background:var(--panel);border:1px solid #24415f;border-radius:18px;padding:12px;backdrop-filter:blur(12px);max-width:540px;width:100%;margin:0 auto}
+.panel{background:var(--panel);border:1px solid #24415f;border-radius:18px;padding:12px;max-width:540px;width:100%;margin:0 auto}
 .status{font-size:13px;color:#b6c9dd;min-height:20px}
 .attack{font-size:23px;font-weight:850;margin:3px 0 8px}
 .actions{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
@@ -107,7 +107,7 @@ let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 // Hidden performance panel: tap the logo 5 times. "Copy report" gives a text summary to send back.
 const G=id=>document.getElementById(id);
-const APP_VERSION="1.16";
+const APP_VERSION="1.17";
 const perf={det:[],detAll:[],frames:0,detFrames:0,lost:0,hitch:0,slow:0,drawMs:[],log:[],on:false,delegate:"?",lastLoop:0,t1:performance.now(),n1:0,d1:0,fps:0,dfps:0,start:performance.now(),camFps:"?"};
 const pushCap=(a,v,n=240)=>{a.push(v);if(a.length>n)a.shift()};
 const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0,pct=(a,q)=>a.length?[...a].sort((x,y)=>x-y)[Math.min(a.length-1,Math.floor(a.length*q))]:0;
@@ -158,7 +158,9 @@ const hints={
  chidori:"Chidori: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen.",
  fireball:"Fireball: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen."
 };
-function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
+// Effects do not need phone-native resolution; a smaller canvas leaves GPU time for hand tracking.
+const RS=Math.min(devicePixelRatio,1.25);
+function resize(){canvas.width=Math.round(innerWidth*RS);canvas.height=Math.round(innerHeight*RS);ctx.setTransform(RS,0,0,RS,0,0)}
 addEventListener("resize",resize);resize();
 function setSelected(name){
  selected=name; clearStored(); held=null; if(typeof resetGesture==="function"&&running)resetGesture(); ["rasengan","chidori","fireball","limitless","bow"].forEach(id=>$(id).classList.toggle("selected",id===name));
@@ -384,7 +386,10 @@ async function start(){
      const found=await fetch(local,{method:"GET"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
      const model=found?{modelAssetBuffer:new Uint8Array(found)}:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
      const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.3,minHandPresenceConfidence:.3,minTrackingConfidence:.3}),45000,"Hand tracking");
-     try{landmarker=await make("GPU");perf.delegate="GPU"}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU");perf.delegate="CPU"}
+     let pref=null;try{pref=localStorage.getItem("delegate")}catch(_){}
+     makeLandmarker=make;
+     if(pref==="CPU"){try{landmarker=await make("CPU");perf.delegate="CPU (saved)"}catch(_){}}
+     if(!landmarker){try{landmarker=await make("GPU");perf.delegate="GPU";bench={phase:pref?"done":"gpu",t:[],gpuAvg:0}}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU");perf.delegate="CPU"}}
    try{perf.camFps=stream.getVideoTracks()[0].getSettings().frameRate||"?"}catch(_){}
    }
    running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show one hand to the camera.";$("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
@@ -402,7 +407,24 @@ document.addEventListener("visibilitychange",async()=>{
  catch(e){running=false;startScreen.style.display="";$("begin").disabled=false;say("Camera stopped. Tap to retry.")}
 });
 // One Euro filter: steady when the hand is still, quick to follow when it moves.
-let lmFilter=null,lastGoodAt=0;
+let lmFilter=null,lastGoodAt=0,bench={phase:"done",t:[]},makeLandmarker=null,gpuLm=null;
+// Hand tracking on the phone's GPU can be slower than on the CPU, so time both once and keep the faster.
+function benchStep(ms){
+ if(bench.phase==="done"||bench.phase==="making")return;
+ bench.t.push(ms);if(bench.t.length<45)return;
+ const a=avg(bench.t.slice(8));bench.t=[];
+ if(bench.phase==="gpu"){
+   bench.gpuAvg=a;
+   if(a<28){bench.phase="done";return}
+   bench.phase="making";
+   makeLandmarker("CPU").then(l=>{gpuLm=landmarker;landmarker=l;perf.delegate="CPU (testing)";bench.phase="cpu"}).catch(()=>{bench.phase="done"});
+ }else if(bench.phase==="cpu"){
+   const useCpu=a<bench.gpuAvg*.85;
+   if(!useCpu){landmarker=gpuLm;perf.delegate="GPU"}else{perf.delegate="CPU";try{gpuLm.close()}catch(_){}}
+   try{localStorage.setItem("delegate",useCpu?"CPU":"GPU")}catch(_){}
+   bench.phase="done";bench.t=[];perf.det.length=0;
+ }
+}
 function filterLandmarks(raw,now){
  const te=Math.max(.001,lmFilter?(now-lmFilter.t)/1000:.033),a=(fc)=>1/(1+1/(2*Math.PI*fc)/te);
  if(!lmFilter||te>.4){lmFilter={t:now,x:raw.map(p=>({x:p.x,y:p.y,z:p.z||0})),d:raw.map(()=>({x:0,y:0,z:0}))};return lmFilter.x.map(p=>({...p}))}
@@ -418,7 +440,7 @@ function loop(){
  if(video.readyState>=2 && video.currentTime!==lastVideoTime){
    lastVideoTime=video.currentTime;
    const td0=performance.now(),result=landmarker.detectForVideo(video,td0);
-   const tnow=performance.now();pushCap(perf.det,tnow-td0);perf.detFrames++;if(!result.landmarks?.length)perf.lost++;
+   const tnow=performance.now();pushCap(perf.det,tnow-td0);perf.detFrames++;benchStep(tnow-td0);if(!result.landmarks?.length)perf.lost++;
    if(result.landmarks?.length){
      const lm=filterLandmarks(result.landmarks[0],tnow);lastGoodAt=tnow;
      trackingEl.textContent="HAND DETECTED";
@@ -647,7 +669,7 @@ function drawEffects(){
  const w=innerWidth,h=innerHeight,now=performance.now(),dtms=now-(prevDraw||now),f0=Math.min(dtms/16.7,3);prevDraw=now;
  // brief hit-stop on impact, and drop effect detail if the phone cannot keep up
  const f=now<hitUntil?f0*.12:f0;
- if(dtms>0&&dtms<200){frameAvg+=(dtms-frameAvg)*.04;quality=frameAvg>26?Math.max(.5,quality-.004):frameAvg<20?Math.min(1,quality+.002):quality}
+ if(perf.drawMs.length>30){const a=avg(perf.drawMs);quality=a>12?Math.max(.5,quality-.004):a<8?Math.min(1,quality+.004):quality}
  ctx.clearRect(0,0,w,h);
  readRoom(now);drawLights(now);drawLenses(now);lights=[];lenses=[];
  const sx=shake*(Math.random()-.5),sy=shake*(Math.random()-.5);shake*=Math.pow(.9,f);
