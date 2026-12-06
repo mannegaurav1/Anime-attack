@@ -9,6 +9,8 @@ export const PROPS = {
   purple:   {radius: .32, gravity: 0,   drag: .004, speed: 3.4},
 };
 export const FLOOR = 1.3, FAR = 4.8, MAX_TIME = 2;
+// Optional ground plane from the phone sensors: height(p) in metres above ground, fall(v) descent speed.
+export const env = {height: null, fall: null};
 const PALM = .09; // wrist to middle-finger knuckle
 
 // Pinhole camera: focal length in video pixels, assuming about 65 degrees across the long side.
@@ -52,7 +54,14 @@ export function step(body, type, dt) {
       for (const k of ["x", "y", "z"]) body.p[k] -= v[k] * back;
       return true;
     }
-    if (!body.aimed && (body.p.y >= FLOOR || body.age >= MAX_TIME)) return true;
+    const gh = env.height && body.age > .1 ? env.height(body.p) : null;
+    if (gh !== null && gh <= 0) {
+      const d = env.fall(v);
+      if (d > 0) { const back = Math.min(-gh / d, h); for (const k of ["x", "y", "z"]) body.p[k] -= v[k] * back; }
+      body.ground = true;
+      return true;
+    }
+    if (!body.aimed && ((gh === null && body.p.y >= FLOOR) || body.age >= MAX_TIME)) return true;
   }
   return false;
 }

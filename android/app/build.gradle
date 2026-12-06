@@ -7,15 +7,15 @@ android {
         applicationId "com.mannegaurav.animeattack"
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName "1.11"
+        versionCode 13
+        versionName "1.12"
     }
     // The web app at the repository root is the single source.
     sourceSets { main { assets.srcDirs = [layout.buildDirectory.dir("web").get().asFile] } }
 }
 
 tasks.register("copyWeb", Copy) {
-    from("../..") { include "index.html", "physics.js", "aura.js", "bow.js", "vendor/**", "fx/**" }
+    from("../..") { include "index.html", "physics.js", "aura.js", "bow.js", "sensors.js", "vendor/**", "fx/**" }
     into(layout.buildDirectory.dir("web"))
 }
 preBuild.dependsOn "copyWeb"

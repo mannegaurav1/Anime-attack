@@ -92,7 +92,12 @@ addEventListener("unhandledrejection",e=>showError("Error: "+((e.reason&&e.reaso
 <script type="module">
 import {drawBow,drawArrow} from "./bow.js";
 import {drawAura} from "./aura.js";
-import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,aimToPoint,step} from "./physics.js";
+import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,aimToPoint,step,env} from "./physics.js";
+import * as sense from "./sensors.js";
+env.height=sense.height;env.fall=sense.fall;
+// Screen offset of a world-fixed mark made earlier, from how far the phone has turned since.
+function worldShift(m){const vw=video.videoWidth||480,vh=video.videoHeight||640,c=Math.max(innerWidth/vw,innerHeight/vh),d=sense.shift(m,focal(vw,vh));return {x:d.x*c,y:d.y*c}}
+let quality=1,frameAvg=16,hitUntil=0;
 let facing="user", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
 let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
@@ -162,7 +167,10 @@ function storedStep(lm){
  const now=performance.now();
  if(now-storedAt<600){statusEl.textContent="100%! LOCKED. Now turn your hand over.";return}
  const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=indexBend(lm);
- const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0});
+ const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0,base:null});
+ // Learn how straight this hand's index finger naturally is, so a slightly curled finger still works.
+ if(!t.cocked)t.base=t.base==null?bend:Math.min(30,Math.min(bend,t.base+.15));
+ const cockAt=Math.max(45,(t.base||0)+32),fireBelow=Math.max(28,(t.base||0)+14);
  if(!folded){
    if(++t.lost>6){trigger2=null;pin=null}
    statusEl.textContent=faceSign(lm)===-lockSide?"Good. Now point with only your index finger.":"LOCKED! Show the back of your hand and point your index finger.";return;
@@ -173,12 +181,12 @@ function storedStep(lm){
  if(!t.back){statusEl.textContent="Turn your hand so the camera sees its other side.";return}
  const from=held||toScreen(lm[8]),reach=Math.min(innerWidth,innerHeight)*.75;
  if(t.cocked){
-   if(bend<28){if(++t.straight>=2){const to=pin.at;trigger2=null;return fireAt(to)}}else t.straight=0;
+   if(bend<fireBelow){if(++t.straight>=2){const to=pin.at;trigger2=null;return fireAt(to)}}else t.straight=0;
    if(now-t.cocked>3000){t.cocked=0}
    statusEl.textContent="Cocked! Straighten your finger to FIRE.";return;
  }
- if(bend>45&&pin){t.cocked=now;t.straight=0;return}
- if(bend<30){
+ if(bend>cockAt&&pin){t.cocked=now;t.straight=0;return}
+ if(bend<Math.max(30,(t.base||0)+16)){
    const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
    const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
    const d=short?{x:0,y:0}:{x:x/n,y:y/n};
@@ -234,17 +242,6 @@ function analyze(lm){
  if(charge>=1){stored=selected;storedAt=now;lockSide=Math.sign(handSide)||faceSign(lm);aim=[];armed=false;statusEl.textContent="100%! LOCKED. Turn your hand over and point.";return}
  if(selected==="limitless")statusEl.textContent=["Raise one finger for Red","Red! Now raise a second finger","Red + Blue! Touch the fingertips together","Merging "+Math.round(charge*100)+"%"][stage];
  else statusEl.textContent=charge>.05?"Charging "+Math.round(charge*100)+"%":hints[selected];
-}
-// dir is a unit vector on screen at any angle, or null for straight ahead.
-// The attack always travels away from the camera.
-function release(dir,lm){
- const vw=video.videoWidth,vh=video.videoHeight,k=Math.max(innerWidth/vw,innerHeight/vh),palm=palmCenter(lm);
- const norm=(x,y)=>({x:.5+(x-innerWidth/2)/(vw*k)*(facing==="user"?-1:1),y:.5+(y-innerHeight/2)/(vh*k)});
- const from=smooth||toScreen(palm),reach=dir?Math.min(innerWidth,innerHeight)*.75:0;
- const z=Math.max(.45,toWorld(palm.x,palm.y,pdist(lm[0],lm[9]),vw,vh).z),n=norm(from.x,from.y),t=norm(from.x+(dir?dir.x:0)*reach,from.y+(dir?dir.y:0)*reach);
- const name=stored==="limitless"?"purple":stored;
- motion={p:{x:(n.x-.5)*vw*z/focal(vw,vh),y:(n.y-.5)*vh*z/focal(vw,vh),z},v:aimVelocity(name,t.x,t.y,vw,vh),r:heldR};
- clearStored();resetGesture();trigger(name,palm);
 }
 // Touch aiming: the attack flies from where it is held to exactly the touched point.
 const nameOf=a=>a==="limitless"?"purple":a;
@@ -318,7 +315,7 @@ function looseArrow(shot,lm){
 function withTimeout(promise,ms,what){return Promise.race([promise,new Promise((_,no)=>setTimeout(()=>no(new Error(what+" timed out")),ms))])}
 function say(m){statusEl.textContent=m;$("startMsg").textContent=m}
 async function start(){
- if(running||starting)return;starting=true;
+ if(running||starting)return;starting=true;sense.start();sense.setFacing(facing==="user");
  $("begin").disabled=$("cameraBtn").disabled=true;
  try{
    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
@@ -420,7 +417,13 @@ function drawLights(now){
  lit.setTransform(.5,0,0,.5,0,0);lit.clearRect(0,0,w,h);
  const spot=(x,y,r,rgb,a,squash=1)=>{lit.save();lit.translate(x,y);lit.scale(1,squash);const g=lit.createRadialGradient(0,0,0,0,0,r);g.addColorStop(0,`rgba(${rgb},${a})`);g.addColorStop(.5,`rgba(${rgb},${a*.5})`);g.addColorStop(1,`rgba(${rgb},0)`);lit.fillStyle=g;lit.beginPath();lit.arc(0,0,r,0,7);lit.fill();lit.restore()};
  scorch=scorch.filter(m=>now-m.t<9000);
- for(const m of scorch)spot(m.x,m.y,m.r,"0,0,0",.85*Math.min(1,(9000-(now-m.t))/3000),.4);
+ for(const m of scorch){
+   const sh=worldShift(m.m),x=m.x+sh.x,y=m.y+sh.y,fade=Math.min(1,(9000-(now-m.t))/3000);
+   spot(x,y,m.r,"0,0,0",.85*fade,.4);
+   // fire and arrows leave glowing embers on the ground for a few seconds
+   const ember=m.type==="fireball"||m.type==="bow",life=Math.max(0,1-(now-m.t)/4500);
+   if(ember&&life>0)spot(x,y,m.r*.55,m.type==="bow"?"255,200,90":"255,110,30",.55*life*(.7+Math.random()*.3),.4);
+ }
  let power=0;
  for(const l of lights.slice(-8)){
    const c=COLORS[l.type][1],rgb=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)).join(",");
@@ -475,30 +478,41 @@ function orb(type,x,y,r,t){
 // Aftermath is simulated in metres and projected, so its size follows distance.
 const LINGER=3000, BLAST={bow:.95,rasengan:.65,chidori:.55,fireball:.8,purple:1.15};
 function explode(q){
- q.debris=Array.from({length:46},()=>{const a=Math.random()*7,u=Math.random()*2-1,c=Math.sqrt(1-u*u),v=1.5+Math.random()*3.5;
+ q.debris=Array.from({length:Math.round(46*quality)},()=>{const a=Math.random()*7,u=Math.random()*2-1,c=Math.sqrt(1-u*u),v=1.5+Math.random()*3.5;
    return {p:{...q.p},v:{x:Math.cos(a)*c*v,y:u*v-1.2,z:Math.sin(a)*c*v*.5},size:.012+Math.random()*.03}});
- q.smoke=Array.from({length:16},()=>({x:(Math.random()-.5),y:(Math.random()-.5)*.6,s:.35+Math.random()*.4,rise:.15+Math.random()*.35}));
+ q.smoke=Array.from({length:Math.round(16*quality)},()=>({x:(Math.random()-.5),y:(Math.random()-.5)*.6,s:.35+Math.random()*.4,rise:.15+Math.random()*.35}));
  q.arcs=Array.from({length:9},()=>Math.random()*7);
+ q.ori=sense.mark();q.dist=Math.hypot(q.p.x,q.p.y,q.p.z);
 }
-function aftermath(q,o,now,f){
+function aftermath(q,o0,now,f){
+ const sh=worldShift(q.ori),o={...o0,x:o0.x+sh.x,y:o0.y+sh.y};
  const t=(now-q.hit)/1000,life=t*1000/LINGER,full=Math.min(BLAST[q.type]*o.k,Math.min(innerWidth,innerHeight)*.55);
  const grow=1-Math.exp(-t*4.5),fire=Math.max(0,1-t/1.1),c=COLORS[q.type];
- if(!q.marked){q.marked=true;scorch.push({x:o.x,y:o.y+full*.35,r:full*1.1,t:now})}
+ if(!q.marked){q.marked=true;scorch.push({x:o.x,y:o.y+full*.35,r:full*1.1,t:now,m:sense.mark(),type:q.type})}
  // pressure wave bending the real background
  if(t<.8)lenses.push({x:o.x,y:o.y,r:full*(.25+t*.9),s:.16*(1-t/.8)});
  ctx.save();
  // smoke darkens the scene, so it uses normal blending
  ctx.globalCompositeOperation="source-over";
- const tint=q.type==="fireball"?"35,28,25":q.type==="purple"?"30,10,48":"120,140,165";
+ const tint=q.type==="fireball"?"35,28,25":q.type==="purple"?"30,10,48":q.type==="bow"?"150,120,80":"120,140,165";
  for(const m of q.smoke){
    const x=o.x+m.x*full*(.7+t*.3),y=o.y+m.y*full-m.rise*t*full*.5,r=full*m.s*(.35+t*.28);
    const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${tint},${(.26+ambient*.22)*Math.min(1,t*3)*(1-life)})`);g.addColorStop(1,`rgba(${tint},0)`);
    ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
  }
+ // dust kicked up along the ground ring
+ const flat=sense.live()?.2+.5*Math.min(1,sense.depression()/.9):.26,dk=Math.min(1,t/1.8);
+ if(dk<1&&q.type!=="bow"||dk<.6){
+   const dust=q.type==="fireball"?"70,55,45":"150,138,120";
+   for(let i=0;i<12;i++){const a=i/12*6.283+q.arcs[0],rr=full*1.45*Math.sqrt(dk)*(.75+(i%3)*.15),px=o.x+Math.cos(a)*rr,py=o.y+full*.35+Math.sin(a)*rr*flat*1.5-dk*full*.12,pr=full*(.1+dk*.2);
+     const g=ctx.createRadialGradient(px,py,0,px,py,pr);g.addColorStop(0,`rgba(${dust},${(.22+ambient*.2)*(1-dk)})`);g.addColorStop(1,`rgba(${dust},0)`);ctx.fillStyle=g;ctx.beginPath();ctx.arc(px,py,pr,0,7);ctx.fill()}
+ }
  ctx.globalCompositeOperation="lighter";
+ // purple: everything is pulled in before the blast
+ if(q.type==="purple"&&t<.4){const k=1-t/.4;ctx.strokeStyle="#e6c8ff";for(let i=0;i<26;i++){const a=i*.2417+q.arcs[1],r1=full*(.3+1.5*k),r2=r1+full*.35*k;ctx.globalAlpha=k;ctx.lineWidth=1+i%3;ctx.beginPath();ctx.moveTo(o.x+Math.cos(a)*r1,o.y+Math.sin(a)*r1);ctx.lineTo(o.x+Math.cos(a)*r2,o.y+Math.sin(a)*r2);ctx.stroke()}ctx.globalAlpha=1}
  // flattened ground shockwave and fading glow
  ctx.strokeStyle=c[1];
- for(const d of [0,.18]){const k=Math.max(0,t-d)/.9;if(k>0&&k<1){ctx.globalAlpha=1-k;ctx.lineWidth=9*(1-k)+1;ctx.beginPath();ctx.ellipse(o.x,o.y+full*.35,full*1.7*Math.sqrt(k),full*.45*Math.sqrt(k),0,0,7);ctx.stroke()}}
+ for(const d of [0,.18]){const k=Math.max(0,t-d)/.9;if(k>0&&k<1){ctx.globalAlpha=1-k;ctx.lineWidth=9*(1-k)+1;ctx.beginPath();ctx.ellipse(o.x,o.y+full*.35,full*1.7*Math.sqrt(k),full*1.7*flat*Math.sqrt(k),0,0,7);ctx.stroke()}}
  ctx.globalAlpha=1;
  if(q.type==="bow"&&t<1.4){
    const a=1-t/1.4,wide=full*.42*a*Math.min(1,t*9);
@@ -519,12 +533,15 @@ function aftermath(q,o,now,f){
  const vw=video.videoWidth||480,vh=video.videoHeight||640,cover=Math.max(innerWidth/vw,innerHeight/vh),dt=f/60;
  for(const d of q.debris){
    d.v.y+=9.81*(q.type==="fireball"?.35:.6)*dt;for(const k of ["x","y","z"]){d.v[k]*=Math.pow(.985,f);d.p[k]+=d.v[k]*dt}
-   if(d.p.y>FLOOR){d.p.y=FLOOR;d.v.y*=-.35;d.v.x*=.6;d.v.z*=.6}
+   const gh=sense.height(d.p);
+   if(gh!==null){if(gh<0){d.p=sense.below(d.p);sense.bounce(d.v,.35,.75)}}
+   else if(d.p.y>FLOOR){d.p.y=FLOOR;d.v.y*=-.35;d.v.x*=.6;d.v.z*=.6}
    if(d.p.z<.4)continue;
    const a=project(d.p,vw,vh),m=toScreen(a),rad=Math.max(1,Math.min(7,d.size*a.scale*cover));
    const e=project({x:d.p.x-d.v.x*.04,y:d.p.y-d.v.y*.04,z:Math.max(.4,d.p.z-d.v.z*.04)},vw,vh),n=toScreen(e);
    ctx.globalAlpha=Math.max(0,1-life);ctx.strokeStyle=c[1];ctx.lineWidth=rad;ctx.beginPath();ctx.moveTo(n.x,n.y);ctx.lineTo(m.x,m.y);ctx.stroke();
  }
+ if(sense.live()&&q.dist&&t<1.8){ctx.globalCompositeOperation="source-over";ctx.globalAlpha=Math.min(1,t*4)*Math.max(0,1-t/1.8);ctx.font="600 13px system-ui,sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";ctx.shadowColor="#000";ctx.shadowBlur=4;ctx.fillText("\u2248 "+q.dist.toFixed(1)+" m",o.x,o.y-full*(.55+t*.15));ctx.shadowBlur=0;ctx.globalAlpha=1}
  ctx.restore();
 }
 function spark(x,y,type,speed,n){
@@ -532,7 +549,10 @@ function spark(x,y,type,speed,n){
 }
 let sized=0,smooth=null,prevDraw=0,fired=null;
 function drawEffects(){
- const w=innerWidth,h=innerHeight,now=performance.now(),f=Math.min((now-(prevDraw||now))/16.7,3);prevDraw=now;
+ const w=innerWidth,h=innerHeight,now=performance.now(),dtms=now-(prevDraw||now),f0=Math.min(dtms/16.7,3);prevDraw=now;
+ // brief hit-stop on impact, and drop effect detail if the phone cannot keep up
+ const f=now<hitUntil?f0*.12:f0;
+ if(dtms>0&&dtms<200){frameAvg+=(dtms-frameAvg)*.04;quality=frameAvg>26?Math.max(.5,quality-.004):frameAvg<20?Math.min(1,quality+.002):quality}
  ctx.clearRect(0,0,w,h);
  readRoom(now);drawLights(now);drawLenses(now);lights=[];lenses=[];
  const sx=shake*(Math.random()-.5),sy=shake*(Math.random()-.5);shake*=Math.pow(.9,f);
@@ -541,7 +561,7 @@ function drawEffects(){
  if(lastLandmarks){ctx.globalAlpha=.25;drawLandmarks(lastLandmarks);ctx.globalAlpha=1}
  ctx.globalCompositeOperation="lighter";
  if(selected==="bow"&&bow&&lastLandmarks){
-   const a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]),size=Math.max(28,Math.min(50,Math.hypot(a.x-m.x,a.y-m.y)*.5));
+   const a=toScreen(lastLandmarks[0]),m=toScreen(lastLandmarks[9]),size=Math.max(35,Math.min(62,Math.hypot(a.x-m.x,a.y-m.y)*.62));
    const grown=Math.min(1,(now-bow.since)/450);
    drawBow(ctx,bow.at,bow.target,bow.draw,now,size*(.4+grown*.6));
    lights.push({type:"bow",x:bow.at.x,y:bow.at.y,r:size*(.9+bow.draw),a:grown});
@@ -600,11 +620,14 @@ function drawEffects(){
  for(const q of shots){
    if(!q.hit){
      q.trail.push({...q.p});if(q.trail.length>16)q.trail.shift();
-     if(step(q,q.type,f/60)){q.hit=now;if(!q.aimed)q.p.y=Math.min(q.p.y,FLOOR);explode(q);shake=q.type==="purple"?13:8;
+     if(step(q,q.type,f/60)){q.hit=now;if(!q.aimed&&!q.ground)q.p.y=Math.min(q.p.y,FLOOR);explode(q);shake=q.type==="purple"?13:8;hitUntil=now+(q.type==="purple"?120:70);
        flash.style.transition="none";flash.style.opacity=".35";setTimeout(()=>{flash.style.transition="opacity .5s";flash.style.opacity="0"},60)}
    }
    const o=screen(q.p),r=Math.max(5,q.r0*Math.pow(q.z0/q.p.z,.8));
    if(!q.hit){
+     const gp=sense.below(q.p);
+     if(gp&&gp.z>.3){const s0=screen(gp),hh=Math.max(0,sense.height(q.p)),a=Math.max(0,.55-hh*.2);
+       if(a>.02){ctx.save();ctx.globalCompositeOperation="source-over";ctx.fillStyle=`rgba(0,0,0,${a})`;ctx.beginPath();ctx.ellipse(s0.x,s0.y,r*1.15,r*.38,0,0,7);ctx.fill();ctx.globalCompositeOperation="lighter";glow(s0.x,s0.y,r*1.5,q.type,a*.8);ctx.restore()}}
      q.trail.forEach((t,i)=>{const m=screen(t),fade=(i+1)/q.trail.length;glow(m.x,m.y,r*fade,q.type,fade*.45)});
      if(q.type==="chidori")for(let i=0;i<5;i++)bolt(o.x,o.y,o.x+(Math.random()-.5)*r*6,o.y+(Math.random()-.5)*r*6,r,1.2);
      if(q.type==="bow"){const tail=screen({x:q.p.x-q.v.x*.08,y:q.p.y-q.v.y*.08,z:Math.max(.3,q.p.z-q.v.z*.08)});
@@ -623,10 +646,10 @@ function drawEffects(){
 }
 async function flipCamera(){
  if(flipping||starting)return;flipping=true;$("flipBtn").disabled=true;
- const old=facing;facing=old==="user"?"environment":"user";
+ const old=facing;facing=old==="user"?"environment":"user";sense.setFacing(facing==="user");
  const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:640},height:{ideal:480}},audio:false});video.srcObject=stream;await video.play()};
  try{if(running)await open(facing)}
- catch(e){facing=old;try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
+ catch(e){facing=old;sense.setFacing(facing==="user");try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
  video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
  clearStored();held=null;scorch=[];resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
 }
