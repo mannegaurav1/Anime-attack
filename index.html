@@ -38,6 +38,9 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
 #flash{position:absolute;inset:0;pointer-events:none;opacity:0;background:white}
 .small{font-size:11px;color:#8fa9c2}
 @media(min-width:700px){#hud{padding:22px}.panel{margin:0 0 0 auto}.bottom{display:flex;justify-content:flex-end}}
+#perf{position:fixed;left:6px;top:58px;z-index:30;display:none;max-width:78vw;font:10.5px/1.35 ui-monospace,Menlo,monospace;color:#bff;background:rgba(0,10,20,.78);border:1px solid #2a6;border-radius:8px;padding:6px 8px;pointer-events:none;white-space:pre}
+#perf button{pointer-events:auto;margin-top:5px;font:inherit;color:#fff;background:#164;border:1px solid #3c8;border-radius:6px;padding:3px 8px}
+#perf textarea{pointer-events:auto;display:none;width:70vw;height:120px;margin-top:5px;font:inherit;background:#021;color:#bff}
 </style>
 </head>
 <body>
@@ -48,6 +51,7 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
   <canvas id="fx"></canvas>
   <div id="flash"></div>
   <div id="hud">
+    <div id="perf"><span id="perfText"></span><br><button id="perfCopy">Copy report</button><textarea id="perfBox" readonly></textarea></div>
     <header>
       <div class="logo">ANIME ATTACK <span style="color:#55dfff">AR</span></div>
       <div class="pill" id="tracking">CAMERA OFF</div>
@@ -93,6 +97,7 @@ import {drawBow,drawArrow} from "./bow.js";
 import {drawAura} from "./aura.js";
 import {PROPS,FLOOR,toWorld,project,focal,aimVelocity,aimToPoint,step,env} from "./physics.js";
 import * as sense from "./sensors.js";
+window.sense=sense;
 env.height=sense.height;env.fall=sense.fall;
 // Screen offset of a world-fixed mark made earlier, from how far the phone has turned since.
 function worldShift(m){const vw=video.videoWidth||480,vh=video.videoHeight||640,c=Math.max(innerWidth/vw,innerHeight/vh),d=sense.shift(m,focal(vw,vh));return {x:d.x*c,y:d.y*c}}
@@ -100,6 +105,45 @@ let quality=1,frameAvg=16,hitUntil=0;
 let facing="environment", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
 let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
+// Hidden performance panel: tap the logo 5 times. "Copy report" gives a text summary to send back.
+const G=id=>document.getElementById(id);
+const APP_VERSION="1.16";
+const perf={det:[],detAll:[],frames:0,detFrames:0,lost:0,hitch:0,slow:0,drawMs:[],log:[],on:false,delegate:"?",lastLoop:0,t1:performance.now(),n1:0,d1:0,fps:0,dfps:0,start:performance.now(),camFps:"?"};
+const pushCap=(a,v,n=240)=>{a.push(v);if(a.length>n)a.shift()};
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0,pct=(a,q)=>a.length?[...a].sort((x,y)=>x-y)[Math.min(a.length-1,Math.floor(a.length*q))]:0;
+function perfFrame(now,drawMs){
+ perf.frames++;pushCap(perf.drawMs,drawMs);
+ if(perf.lastLoop){const dt=now-perf.lastLoop;if(dt>50)perf.hitch++;else if(dt>33)perf.slow++}
+ perf.lastLoop=now;
+ if(now-perf.t1>=1000){
+   const sec=(now-perf.t1)/1000;perf.fps=(perf.frames-perf.n1)/sec;perf.dfps=(perf.detFrames-perf.d1)/sec;perf.n1=perf.frames;perf.d1=perf.detFrames;perf.t1=now;
+   pushCap(perf.log,{fps:perf.fps,dfps:perf.dfps,det:avg(perf.det),lost:perf.lost/Math.max(1,perf.detFrames)},600);
+   if(perf.on)perfShow();
+ }
+}
+function perfText(){
+ const live=typeof sense!=="undefined"&&sense.live();
+ const l=perf.log,mean=k=>avg(l.map(x=>x[k]));
+ return [`Anime Attack AR ${APP_VERSION}   ${Math.round((performance.now()-perf.start)/1000)} s`,
+  `screen ${innerWidth}x${innerHeight} dpr ${devicePixelRatio}  video ${video.videoWidth}x${video.videoHeight}`,
+  `camera reports ${perf.camFps} fps   model: ${perf.delegate}`,
+  `draw fps now ${perf.fps.toFixed(0)}  avg ${mean("fps").toFixed(1)}  hitches>50ms ${perf.hitch}  slow>33ms ${perf.slow}`,
+  `detect fps now ${perf.dfps.toFixed(0)}  avg ${mean("dfps").toFixed(1)}`,
+  `detect ms avg ${avg(perf.det).toFixed(1)}  p95 ${pct(perf.det,.95).toFixed(1)}  max ${Math.max(0,...perf.det).toFixed(1)}`,
+  `draw ms avg ${avg(perf.drawMs).toFixed(1)}  p95 ${pct(perf.drawMs,.95).toFixed(1)}`,
+  `hand lost ${(100*perf.lost/Math.max(1,perf.detFrames)).toFixed(1)}% of ${perf.detFrames} frames`,
+  `effects quality ${quality.toFixed(2)}   shots ${shots.length}`,
+  `sensor ${live?"on, pitch "+(sense.pitch()*57.3).toFixed(0)+" deg":"off"}`,
+  `UA ${navigator.userAgent.slice(0,90)}`].join("\n");
+}
+function perfShow(){G("perfText").textContent=perfText()}
+{let taps=0,t0=0;document.querySelector(".logo").addEventListener("click",()=>{const n=performance.now();taps=n-t0<1500?taps+1:1;t0=n;if(taps>=5){taps=0;perf.on=!perf.on;G("perf").style.display=perf.on?"block":"none";if(perf.on)perfShow()}})}
+G("perfCopy").addEventListener("click",async()=>{
+ const text=perfText(),box=G("perfBox");box.value=text;
+ let ok=false;try{await navigator.clipboard.writeText(text);ok=true}catch(_){}
+ if(!ok){box.style.display="block";box.select();try{ok=document.execCommand("copy")}catch(_){}}
+ G("perfCopy").textContent=ok?"Copied!":"Select text and copy";setTimeout(()=>G("perfCopy").textContent="Copy report",2000);
+});
 const statusEl=document.querySelector("#status"), trackingEl=document.querySelector("#tracking");
 const attackName=document.querySelector("#attackName"), hint=document.querySelector("#hint");
 const startScreen=document.querySelector("#start"), flash=document.querySelector("#flash");
@@ -340,7 +384,8 @@ async function start(){
      const found=await fetch(local,{method:"GET"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
      const model=found?{modelAssetBuffer:new Uint8Array(found)}:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
      const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.3,minHandPresenceConfidence:.3,minTrackingConfidence:.3}),45000,"Hand tracking");
-     try{landmarker=await make("GPU")}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU")}
+     try{landmarker=await make("GPU");perf.delegate="GPU"}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU");perf.delegate="CPU"}
+   try{perf.camFps=stream.getVideoTracks()[0].getSettings().frameRate||"?"}catch(_){}
    }
    running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show one hand to the camera.";$("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
  }catch(e){
@@ -372,8 +417,8 @@ function loop(){
  if(!running)return;
  if(video.readyState>=2 && video.currentTime!==lastVideoTime){
    lastVideoTime=video.currentTime;
-   const result=landmarker.detectForVideo(video,performance.now());
-   const tnow=performance.now();
+   const td0=performance.now(),result=landmarker.detectForVideo(video,td0);
+   const tnow=performance.now();pushCap(perf.det,tnow-td0);perf.detFrames++;if(!result.landmarks?.length)perf.lost++;
    if(result.landmarks?.length){
      const lm=filterLandmarks(result.landmarks[0],tnow);lastGoodAt=tnow;
      trackingEl.textContent="HAND DETECTED";
@@ -392,7 +437,7 @@ function loop(){
      else if(performance.now()-lostAt>500)resetGesture();
    }
  }
- drawEffects();requestAnimationFrame(loop);
+ {const t0=performance.now();drawEffects();perfFrame(performance.now(),performance.now()-t0)}requestAnimationFrame(loop);
 }
 const connections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 function drawLandmarks(lm){

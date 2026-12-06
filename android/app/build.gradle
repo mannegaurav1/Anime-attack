@@ -7,9 +7,19 @@ android {
         applicationId "com.mannegaurav.animeattack"
         minSdk 26
         targetSdk 34
-        versionCode 16
-        versionName "1.15"
+        versionCode 17
+        versionName "1.16"
     }
+    // One fixed signing key, so every new build installs over the previous one.
+    signingConfigs {
+        fixed {
+            storeFile file("../anime-attack.jks")
+            storePassword "animeattack"
+            keyAlias "animeattack"
+            keyPassword "animeattack"
+        }
+    }
+    buildTypes { debug { signingConfig signingConfigs.fixed } }
     // The web app at the repository root is the single source.
     sourceSets { main { assets.srcDirs = [layout.buildDirectory.dir("web").get().asFile] } }
 }
