@@ -5,6 +5,7 @@ export const PROPS = {
   rasengan: {radius: .16, gravity: .05, drag: .030, speed: 4.2},
   chidori:  {radius: .13, gravity: .02, drag: .015, speed: 6},
   fireball: {radius: .20, gravity: .10, drag: .060, speed: 3.8},
+  bow:      {radius: .14, gravity: 0,   drag: .008, speed: 7},
   purple:   {radius: .32, gravity: 0,   drag: .004, speed: 3.4},
 };
 export const FLOOR = 1.3, FAR = 4.8, MAX_TIME = 2;
