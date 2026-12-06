@@ -163,14 +163,27 @@ function indexBend(lm){
  const u=d(5,6),v=d(6,8),dot=u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
  return Math.acos(Math.max(-1,Math.min(1,dot/(Math.hypot(...u)*Math.hypot(...v)||1))))*180/Math.PI;
 }
+// Curl of the index finger from 0 (straight) to 1 (fully curled), combining several landmarks:
+// the bend of the middle and tip joints plus how far the tip is from the wrist compared with its best reach.
+let reach0=0;
+function indexCurl(lm){
+ const w=video.videoWidth||1,h=video.videoHeight||1,P=i=>[lm[i].x*w,lm[i].y*h,(lm[i].z||0)*w];
+ const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],len=a=>Math.hypot(a[0],a[1],a[2])||1;
+ const turn=(a,b,c)=>{const u=sub(b,a),v=sub(c,b);return Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/(len(u)*len(v)))))*180/Math.PI};
+ const p0=P(0),p5=P(5),p6=P(6),p7=P(7),p8=P(8);
+ const joint=(turn(p5,p6,p7)*.6+turn(p6,p7,p8)*.4+turn(p0,p5,p6)*.25),ratio=len(sub(p8,p0))/len(sub(p5,p0));
+ reach0=Math.max(ratio,reach0*.998);
+ const a=Math.max(0,Math.min(1,joint/62)),c=Math.max(0,Math.min(1,(reach0-ratio)/(reach0*.4)));
+ return a*.55+c*.45;
+}
 function storedStep(lm){
  const now=performance.now();
  if(now-storedAt<600){statusEl.textContent="100%! LOCKED. Now turn your hand over.";return}
- const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=indexBend(lm);
+ const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=indexCurl(lm);
  const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0,base:null});
  // Learn how straight this hand's index finger naturally is, so a slightly curled finger still works.
- if(!t.cocked)t.base=t.base==null?bend:Math.min(30,Math.min(bend,t.base+.15));
- const cockAt=Math.max(45,(t.base||0)+32),fireBelow=Math.max(28,(t.base||0)+14);
+ if(!t.cocked)t.base=t.base==null?Math.min(.3,bend):Math.min(.3,Math.min(bend,t.base+.003));
+ const cockAt=Math.max(.42,(t.base||0)+.3),fireBelow=Math.max(.22,(t.base||0)+.13);
  if(!folded){
    if(++t.lost>6){trigger2=null;pin=null}
    statusEl.textContent=faceSign(lm)===-lockSide?"Good. Now point with only your index finger.":"LOCKED! Show the back of your hand and point your index finger.";return;
@@ -186,7 +199,7 @@ function storedStep(lm){
    statusEl.textContent="Cocked! Straighten your finger to FIRE.";return;
  }
  if(bend>cockAt&&pin){t.cocked=now;t.straight=0;return}
- if(bend<Math.max(30,(t.base||0)+16)){
+ if(bend<Math.max(.26,(t.base||0)+.15)){
    const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
    const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
    const d=short?{x:0,y:0}:{x:x/n,y:y/n};
@@ -320,7 +333,7 @@ async function start(){
  try{
    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
    say("Opening camera…");
-   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false}),30000,"Camera");
+   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:960},height:{ideal:720},frameRate:{ideal:30}},audio:false}),30000,"Camera");
    video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
    if(!landmarker){
      say("Loading hand tracking… this can take a moment");
@@ -329,7 +342,7 @@ async function start(){
      const local="./vendor/hand_landmarker.task";
      const found=await fetch(local,{method:"GET"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
      const model=found?{modelAssetBuffer:new Uint8Array(found)}:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
-     const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4}),45000,"Hand tracking");
+     const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.3,minHandPresenceConfidence:.3,minTrackingConfidence:.3}),45000,"Hand tracking");
      try{landmarker=await make("GPU")}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU")}
    }
    running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show one hand to the camera.";$("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
@@ -354,7 +367,7 @@ function filterLandmarks(raw,now){
  raw.forEach((r,i)=>{const o=lmFilter.x[i],dv=lmFilter.d[i];
   for(const k of ["x","y","z"]){
    const v=(r[k]||0),d=(v-o[k])/te;dv[k]+=(d-dv[k])*a(1.5);
-   const fc=1.4+14*Math.abs(dv[k]);o[k]+=(v-o[k])*a(fc);
+   const fc=2.2+30*Math.abs(dv[k]);o[k]+=(v-o[k])*a(fc);
   }});
  lmFilter.t=now;return lmFilter.x.map(p=>({...p}));
 }
@@ -369,10 +382,12 @@ function loop(){
      trackingEl.textContent="HAND DETECTED";
      analyze(lm);
      lastLandmarks=lm;lostAt=0;
-   }else if(lastLandmarks&&tnow-lastGoodAt<140){
+   }else if(lastLandmarks&&tnow-lastGoodAt<(trigger2?.cocked?260:stored?200:140)){
      // a single missed frame should not break a gesture: keep the last pose briefly
    }else{
      lmFilter=null;
+     // tracking often drops for a moment as the finger snaps straight: treat that as the release
+     if(stored&&trigger2?.cocked&&pin&&tnow-trigger2.cocked<3000){const to=pin.at;trigger2=null;fireAt(to)}
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
      bow=null;
@@ -411,7 +426,7 @@ function cutout(img){
 const SHEETS={};for(const n of ["rasengan","red","blue","purple","fire"]){const im=new Image();im.onload=()=>SHEETS[n]=cutout(im);im.src="./fx/"+n+".jpg"}
 function sprite(name,x,y,r,t,spin){
  const im=SHEETS[name];if(!im)return glow(x,y,r*2,name==="fire"?"fireball":name);
- const c=im.width/4,pos=t/70,i=Math.floor(pos)%16,mix=pos%1,base=ctx.globalAlpha,d=r*3.6;
+ const c=im.width/4,pos=t/48,i=Math.floor(pos)%16,mix=pos%1,base=ctx.globalAlpha,d=r*3.6;
  ctx.save();ctx.translate(x,y);ctx.rotate(spin);
  for(const [k,al] of [[i,1-mix],[(i+1)%16,mix]]){ctx.globalAlpha=base*al;ctx.drawImage(im,k%4*c,Math.floor(k/4)*c,c,c,-d/2,-d/2,d,d)}
  ctx.restore();ctx.globalAlpha=base;
@@ -438,8 +453,8 @@ function drawLights(now){
    const sh=worldShift(m.m),x=m.x+sh.x,y=m.y+sh.y,fade=Math.min(1,(9000-(now-m.t))/3000);
    spot(x,y,m.r,"0,0,0",.85*fade,.4);
    // fire and arrows leave glowing embers on the ground for a few seconds
-   const ember=m.type==="fireball"||m.type==="bow",life=Math.max(0,1-(now-m.t)/4500);
-   if(ember&&life>0)spot(x,y,m.r*.55,m.type==="bow"?"255,200,90":"255,110,30",.55*life*(.7+Math.random()*.3),.4);
+   const ember=m.type==="fireball"||m.type==="bow"||m.type==="purple",life=Math.max(0,1-(now-m.t)/4500);
+   if(ember&&life>0)spot(x,y,m.r*(m.type==="purple"?.9:.55),m.type==="bow"?"255,200,90":m.type==="purple"?"170,80,255":"255,110,30",.55*life*(.7+Math.random()*.3),.4);
  }
  let power=0;
  for(const l of lights.slice(-8)){
@@ -474,6 +489,20 @@ function drawLenses(now){
    }
  }
  warpCanvas.style.filter=video.style.filter;
+}
+function lockFx(x,y,r,type,now){
+ const c=COLORS[type][1],R=r*2.3,spin=now/700;
+ ctx.save();ctx.globalCompositeOperation="lighter";ctx.strokeStyle=c;ctx.fillStyle=c;
+ ctx.globalAlpha=.8;ctx.lineWidth=2.5;
+ for(let i=0;i<6;i++){const a=spin+i*1.047;ctx.beginPath();ctx.arc(x,y,R,a,a+.55);ctx.stroke()}
+ ctx.globalAlpha=.55;ctx.lineWidth=1.5;
+ for(let i=0;i<12;i++){const a=-spin*1.6+i*.5236;ctx.beginPath();ctx.moveTo(x+Math.cos(a)*R*.8,y+Math.sin(a)*R*.8);ctx.lineTo(x+Math.cos(a)*R*.9,y+Math.sin(a)*R*.9);ctx.stroke()}
+ const k=(now%1100)/1100;ctx.globalAlpha=(1-k)*.7;ctx.lineWidth=3*(1-k)+1;ctx.beginPath();ctx.arc(x,y,r*(1.1+k*2.2),0,7);ctx.stroke();
+ const b=(now-storedAt)/700;
+ if(b>=0&&b<1){ctx.globalAlpha=1-b;ctx.lineWidth=6*(1-b)+1;ctx.beginPath();ctx.arc(x,y,r*(1+b*5),0,7);ctx.stroke()}
+ ctx.globalAlpha=1;
+ for(let i=0;i<4;i++){const a=now/320+i*1.571,rr=R*(1+.12*Math.sin(now/200+i));ctx.beginPath();ctx.arc(x+Math.cos(a)*rr,y+Math.sin(a)*rr,2.4,0,7);ctx.fill()}
+ ctx.restore();
 }
 function orb(type,x,y,r,t){
  if(r>6&&ctx.globalAlpha>.05){lights.push({type,x,y,r,a:ctx.globalAlpha});if(r>14&&!lenses.some(l=>Math.hypot(l.x-x,l.y-y)<r))lenses.push({x,y,r,s:.09*ctx.globalAlpha})}
@@ -544,6 +573,13 @@ function aftermath(q,o0,now,f){
    if(q.type==="rasengan")for(let i=0;i<10;i++){ctx.strokeStyle="rgba(210,250,255,.8)";ctx.lineWidth=2;const a=t*9+i*.63;ctx.beginPath();ctx.ellipse(o.x,o.y,full*grow,full*grow*(.15+i*.08),a,a,a+2.2);ctx.stroke()}
    ctx.globalAlpha=1;
  }
+ if(q.type==="fireball"&&t<1.7){ // a column of flame rises from the impact
+   const k=Math.min(1,t*2.5),fade=1-t/1.7;
+   for(let i=0;i<9;i++){const yy=o.y-i*full*.2*k+Math.sin(now/90+i)*3,rr=full*.34*(1-i/11)*(.8+Math.random()*.25);glow(o.x+Math.sin(now/140+i*1.7)*full*.06,yy,rr,"fireball",fade*(.85-i*.05))}
+ }
+ if(q.type==="chidori"&&t<1.4){ // lightning runs along the ground
+   for(let i=0;i<7;i++)if(Math.random()<.8){const a=q.arcs[i%9]+i,rr=full*(.5+Math.random()*1.3);bolt(o.x,o.y+full*.35,o.x+Math.cos(a)*rr,o.y+full*.35+Math.sin(a)*rr*flat*1.5,full*.15,1.3)}
+ }
  if(q.type==="purple"&&t<1.3){ctx.globalCompositeOperation="source-over";ctx.fillStyle=`rgba(8,0,16,${.9*(1-t/1.3)})`;ctx.beginPath();ctx.arc(o.x,o.y,full*.38*grow,0,7);ctx.fill();ctx.globalCompositeOperation="lighter";ctx.strokeStyle="#f0d4ff";ctx.lineWidth=4*(1-t/1.3);ctx.stroke()}
  if((q.type==="chidori"||q.type==="purple")&&t<2&&Math.random()<1-t/2.2)for(const a of q.arcs.slice(0,5))bolt(o.x,o.y,o.x+Math.cos(a+t)*full*1.2,o.y+Math.sin(a+t)*full*.8,full*.3,1.1);
  // debris and embers fall under gravity and bounce on the floor
@@ -595,7 +631,7 @@ function drawEffects(){
      heldR=base*(trigger2?.back?.75:.9);orb(stored,smooth.x,smooth.y,heldR,now);
      const palm=palmCenter(lastLandmarks),vw=video.videoWidth||480,vh=video.videoHeight||640;
      held={x:smooth.x,y:smooth.y,r:heldR,z:Math.max(.45,toWorld(palm.x,palm.y,pdist(lastLandmarks[0],lastLandmarks[9]),vw,vh).z)};
-     ctx.strokeStyle=COLORS[stored][1];ctx.lineWidth=3;ctx.beginPath();ctx.arc(smooth.x,smooth.y,heldR*1.9,0,7);ctx.stroke();
+     lockFx(smooth.x,smooth.y,heldR,stored,now);
    }else if(selected==="limitless"){
      const i=toScreen(lastLandmarks[8]),j=toScreen(lastLandmarks[12]);
      if(stage===1||stage===2)orb("red",i.x,i.y-12,base*.55,now);
@@ -618,7 +654,7 @@ function drawEffects(){
    }
  }else{smooth=null;sized=0;
    // A locked attack stays visible, so it can be aimed without the hand in view.
-   if(stored){held=held||{x:w/2,y:h*.5,z:.6,r:36};orb(stored,held.x,held.y,held.r,now)}
+   if(stored){held=held||{x:w/2,y:h*.5,z:.6,r:36};orb(stored,held.x,held.y,held.r,now);lockFx(held.x,held.y,held.r,stored,now)}
  }
  drawAim();
  const vw=video.videoWidth||480,vh=video.videoHeight||640,cover=Math.max(w/vw,h/vh);
@@ -664,7 +700,7 @@ function drawEffects(){
 async function flipCamera(){
  if(flipping||starting)return;flipping=true;$("flipBtn").disabled=true;
  const old=facing;facing=old==="user"?"environment":"user";sense.setFacing(facing==="user");
- const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});video.srcObject=stream;await video.play()};
+ const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:960},height:{ideal:720},frameRate:{ideal:30}},audio:false});video.srcObject=stream;await video.play()};
  try{if(running)await open(facing)}
  catch(e){facing=old;sense.setFacing(facing==="user");try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
  video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
