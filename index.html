@@ -320,7 +320,7 @@ async function start(){
  try{
    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
    say("Opening camera…");
-   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:640},height:{ideal:480}},audio:false}),30000,"Camera");
+   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false}),30000,"Camera");
    video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
    if(!landmarker){
      say("Loading hand tracking… this can take a moment");
@@ -329,7 +329,7 @@ async function start(){
      const local="./vendor/hand_landmarker.task";
      const found=await fetch(local,{method:"GET"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
      const model=found?{modelAssetBuffer:new Uint8Array(found)}:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
-     const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1}),45000,"Hand tracking");
+     const make=delegate=>withTimeout(HandLandmarker.createFromOptions(vision,{baseOptions:{...model,delegate},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4}),45000,"Hand tracking");
      try{landmarker=await make("GPU")}catch(e){console.warn(e);say("Trying compatibility mode…");landmarker=await make("CPU")}
    }
    running=true;startScreen.style.display="none";trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show one hand to the camera.";$("cameraBtn").textContent="Camera active";requestAnimationFrame(loop);
@@ -346,16 +346,33 @@ document.addEventListener("visibilitychange",async()=>{
  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});video.srcObject=stream;await video.play()}
  catch(e){running=false;startScreen.style.display="";$("begin").disabled=false;say("Camera stopped. Tap to retry.")}
 });
+// One Euro filter: steady when the hand is still, quick to follow when it moves.
+let lmFilter=null,lastGoodAt=0;
+function filterLandmarks(raw,now){
+ const te=Math.max(.001,lmFilter?(now-lmFilter.t)/1000:.033),a=(fc)=>1/(1+1/(2*Math.PI*fc)/te);
+ if(!lmFilter||te>.4){lmFilter={t:now,x:raw.map(p=>({x:p.x,y:p.y,z:p.z||0})),d:raw.map(()=>({x:0,y:0,z:0}))};return lmFilter.x.map(p=>({...p}))}
+ raw.forEach((r,i)=>{const o=lmFilter.x[i],dv=lmFilter.d[i];
+  for(const k of ["x","y","z"]){
+   const v=(r[k]||0),d=(v-o[k])/te;dv[k]+=(d-dv[k])*a(1.5);
+   const fc=1.4+14*Math.abs(dv[k]);o[k]+=(v-o[k])*a(fc);
+  }});
+ lmFilter.t=now;return lmFilter.x.map(p=>({...p}));
+}
 function loop(){
  if(!running)return;
  if(video.readyState>=2 && video.currentTime!==lastVideoTime){
    lastVideoTime=video.currentTime;
    const result=landmarker.detectForVideo(video,performance.now());
+   const tnow=performance.now();
    if(result.landmarks?.length){
+     const lm=filterLandmarks(result.landmarks[0],tnow);lastGoodAt=tnow;
      trackingEl.textContent="HAND DETECTED";
-     analyze(result.landmarks[0]);
-     lastLandmarks=result.landmarks[0];lostAt=0;
+     analyze(lm);
+     lastLandmarks=lm;lostAt=0;
+   }else if(lastLandmarks&&tnow-lastGoodAt<140){
+     // a single missed frame should not break a gesture: keep the last pose briefly
    }else{
+     lmFilter=null;
      trackingEl.textContent="LOOKING FOR HAND";statusEl.textContent="Show either hand to the camera.";prev=null;handPoint=null;lastLandmarks=null;
      lostAt=lostAt||performance.now();
      bow=null;
@@ -647,7 +664,7 @@ function drawEffects(){
 async function flipCamera(){
  if(flipping||starting)return;flipping=true;$("flipBtn").disabled=true;
  const old=facing;facing=old==="user"?"environment":"user";sense.setFacing(facing==="user");
- const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:640},height:{ideal:480}},audio:false});video.srcObject=stream;await video.play()};
+ const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});video.srcObject=stream;await video.play()};
  try{if(running)await open(facing)}
  catch(e){facing=old;sense.setFacing(facing==="user");try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
  video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
