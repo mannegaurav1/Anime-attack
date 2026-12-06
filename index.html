@@ -42,7 +42,7 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
 </head>
 <body>
 <div id="stage">
-  <video id="cam" autoplay playsinline muted></video>
+  <video id="cam" class="rear" autoplay playsinline muted></video>
   <canvas id="warp"></canvas>
   <canvas id="light"></canvas>
   <canvas id="fx"></canvas>
@@ -65,10 +65,9 @@ button.selected{outline:2px solid var(--cyan);background:#123a55}
         </div>
         <div class="row">
           <button class="primary" id="cameraBtn">Start camera</button>
-          <button id="flipBtn">🔄 Back camera</button>
           <button id="resetBtn">Reset effects</button>
         </div>
-        <div class="hint" id="hint">Choose an attack, charge it to 100%, then release it with two fingers.</div>
+        <div class="hint" id="hint">Choose an attack, charge it to 100%, then aim with your index finger and pinch to fire.</div>
       </section>
     </div>
   </div>
@@ -98,7 +97,7 @@ env.height=sense.height;env.fall=sense.fall;
 // Screen offset of a world-fixed mark made earlier, from how far the phone has turned since.
 function worldShift(m){const vw=video.videoWidth||480,vh=video.videoHeight||640,c=Math.max(innerWidth/vw,innerHeight/vh),d=sense.shift(m,focal(vw,vh));return {x:d.x*c,y:d.y*c}}
 let quality=1,frameAvg=16,hitUntil=0;
-let facing="user", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
+let facing="environment", flipping=false, shots=[], shake=0, motion=null, lostAt=0;
 let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 const statusEl=document.querySelector("#status"), trackingEl=document.querySelector("#tracking");
@@ -109,11 +108,11 @@ let prev=null, trail=[], particles=[], lastTrigger=0, fistSince=0, fistAngle=nul
 let lastLandmarks=null, lastFrame=0, handPoint=null, fullAttackUntil=0, attackType=null, frameCount=0;
 const $=id=>document.getElementById(id);
 const hints={
- rasengan:"Rasengan: palm to camera, fist, then open until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
+ rasengan:"Rasengan: palm to camera, fist, then open until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen.",
  bow:"Spirit Bow: make a fist to summon it. Pull your fist back (toward or away from the camera, or drag it) to draw. Open your hand to fire. Drag opposite to where you want to aim.",
- limitless:"Purple: palm to camera, 1 finger, 2 fingers, touch tips until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
- chidori:"Chidori: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen.",
- fireball:"Fireball: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, half-bend it, then straighten. Or touch the screen."
+ limitless:"Purple: palm to camera, 1 finger, 2 fingers, touch tips until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen.",
+ chidori:"Chidori: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen.",
+ fireball:"Fireball: hold your open palm still until 100%. Release: show the back of your hand, point with your index finger, then pinch your thumb and index finger together to fire. Or touch the screen."
 };
 function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 addEventListener("resize",resize);resize();
@@ -155,7 +154,9 @@ let pin=null, aimDir=null, aimAt=null, held=null;
 // (this freezes the aim), then straighten it again to fire.
 let handSide=0, lockSide=0, trigger2=null;
 // Which face of the hand the camera sees: the sign flips when the hand is turned over.
-function faceSign(lm){const w=video.videoWidth||1,h=video.videoHeight||1,a=lm[5],b=lm[17],o=lm[0];return Math.sign((a.x-o.x)*w*(b.y-o.y)*h-(a.y-o.y)*h*(b.x-o.x)*w)}
+function faceSign(lm){const w=video.videoWidth||1,h=video.videoHeight||1,o=lm[0];
+ const c=(a,b)=>(a.x-o.x)*w*(b.y-o.y)*h-(a.y-o.y)*h*(b.x-o.x)*w;
+ return Math.sign(c(lm[5],lm[17])+c(lm[5],lm[13])+c(lm[9],lm[17]))}
 // Bend of the index finger at its middle joint, in degrees, using 3D landmarks.
 function indexBend(lm){
  const w=video.videoWidth||1,h=video.videoHeight||1;
@@ -163,27 +164,23 @@ function indexBend(lm){
  const u=d(5,6),v=d(6,8),dot=u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
  return Math.acos(Math.max(-1,Math.min(1,dot/(Math.hypot(...u)*Math.hypot(...v)||1))))*180/Math.PI;
 }
-// Curl of the index finger from 0 (straight) to 1 (fully curled), combining several landmarks:
-// the bend of the middle and tip joints plus how far the tip is from the wrist compared with its best reach.
-let reach0=0;
-function indexCurl(lm){
+// Pinch between thumb tip and index tip, relative to the size of the palm (several base points
+// of the hand, so it holds up when the hand is tilted or far away). About 0.1 touching, 0.7+ apart.
+function pinchRatio(lm){
  const w=video.videoWidth||1,h=video.videoHeight||1,P=i=>[lm[i].x*w,lm[i].y*h,(lm[i].z||0)*w];
- const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],len=a=>Math.hypot(a[0],a[1],a[2])||1;
- const turn=(a,b,c)=>{const u=sub(b,a),v=sub(c,b);return Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/(len(u)*len(v)))))*180/Math.PI};
- const p0=P(0),p5=P(5),p6=P(6),p7=P(7),p8=P(8);
- const joint=(turn(p5,p6,p7)*.6+turn(p6,p7,p8)*.4+turn(p0,p5,p6)*.25),ratio=len(sub(p8,p0))/len(sub(p5,p0));
- reach0=Math.max(ratio,reach0*.998);
- const a=Math.max(0,Math.min(1,joint/62)),c=Math.max(0,Math.min(1,(reach0-ratio)/(reach0*.4)));
- return a*.55+c*.45;
+ const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]),W=P(0);
+ const palm=(d(W,P(5))+d(W,P(9))+d(W,P(13))+d(W,P(17))*1.1+d(P(5),P(17))*1.15)/5||1;
+ // the thumb pad and index pad touch before the tips do, so use the tips and the joints just behind them
+ return Math.min(d(P(4),P(8)),(d(P(3),P(7))+d(P(4),P(8)))/2)/palm;
 }
 function storedStep(lm){
  const now=performance.now();
  if(now-storedAt<600){statusEl.textContent="100%! LOCKED. Now turn your hand over.";return}
- const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=indexCurl(lm);
+ const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=pinchRatio(lm);
  const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0,base:null});
  // Learn how straight this hand's index finger naturally is, so a slightly curled finger still works.
- if(!t.cocked)t.base=t.base==null?Math.min(.3,bend):Math.min(.3,Math.min(bend,t.base+.003));
- const cockAt=Math.max(.42,(t.base||0)+.3),fireBelow=Math.max(.22,(t.base||0)+.13);
+ if(!t.cocked)t.open=t.open==null?bend:Math.max(bend,t.open*.996);
+ const open=Math.max(.5,t.open||0),cockAt=.65*open,fireBelow=.4*open;
  if(!folded){
    if(++t.lost>6){trigger2=null;pin=null}
    statusEl.textContent=faceSign(lm)===-lockSide?"Good. Now point with only your index finger.":"LOCKED! Show the back of your hand and point your index finger.";return;
@@ -195,11 +192,11 @@ function storedStep(lm){
  const from=held||toScreen(lm[8]),reach=Math.min(innerWidth,innerHeight)*.75;
  if(t.cocked){
    if(bend<fireBelow){if(++t.straight>=2){const to=pin.at;trigger2=null;return fireAt(to)}}else t.straight=0;
-   if(now-t.cocked>3000){t.cocked=0}
-   statusEl.textContent="Cocked! Straighten your finger to FIRE.";return;
+   if(now-t.cocked>3000||(bend>open*.9&&now-t.cocked>500)){t.cocked=0}
+   statusEl.textContent="Pinch held! Touch thumb and index together to FIRE.";return;
  }
- if(bend>cockAt&&pin){t.cocked=now;t.straight=0;return}
- if(bend<Math.max(.26,(t.base||0)+.15)){
+ if(bend<cockAt&&pin){t.cocked=now;t.straight=0;return}
+ if(bend>.7*open){
    const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
    const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
    const d=short?{x:0,y:0}:{x:x/n,y:y/n};
@@ -210,7 +207,7 @@ function storedStep(lm){
    const q=Math.max(0,Math.min(1,fit(ux,from.x,innerWidth),fit(uy,from.y,innerHeight)));
    pin={at:k?{x:from.x+ux*q,y:from.y+uy*q}:{x:innerWidth/2,y:innerHeight*.42}};
  }
- statusEl.textContent="Aiming. Half-bend your index finger to cock it.";
+ statusEl.textContent="Aiming. Pinch thumb and index together to fire.";
 }
 let history=[], charge=0, readyUntil=0, turn=0, heading=null, anchor=null, armedUntil=0, fistTime=0, stage=0;
 function resetGesture(){armedUntil=fistTime=stage=0;history=[];charge=0;readyUntil=0;turn=0;heading=null;anchor=null}
@@ -333,7 +330,7 @@ async function start(){
  try{
    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera needs HTTPS or the installed app");
    say("Opening camera…");
-   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:960},height:{ideal:720},frameRate:{ideal:30}},audio:false}),30000,"Camera");
+   stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:800},height:{ideal:600},frameRate:{ideal:60}},audio:false}),30000,"Camera");
    video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
    if(!landmarker){
      say("Loading hand tracking… this can take a moment");
@@ -697,16 +694,6 @@ function drawEffects(){
  }
  ctx.restore();ctx.globalAlpha=1;
 }
-async function flipCamera(){
- if(flipping||starting)return;flipping=true;$("flipBtn").disabled=true;
- const old=facing;facing=old==="user"?"environment":"user";sense.setFacing(facing==="user");
- const open=async mode=>{stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:960},height:{ideal:720},frameRate:{ideal:30}},audio:false});video.srcObject=stream;await video.play()};
- try{if(running)await open(facing)}
- catch(e){facing=old;sense.setFacing(facing==="user");try{await open(old)}catch(_){}statusEl.textContent="Could not switch camera: "+e.message}
- video.classList.toggle("rear",facing!=="user");$("flipBtn").textContent=facing==="user"?"🔄 Back camera":"🔄 Front camera";
- clearStored();held=null;scorch=[];resetGesture();handPoint=lastLandmarks=smooth=null;shots=[];flipping=false;$("flipBtn").disabled=false;
-}
-$("flipBtn").addEventListener("click",flipCamera);
 $("begin").addEventListener("click",start);$("cameraBtn").addEventListener("click",()=>{if(!running)start()});
 $("resetBtn").addEventListener("click",()=>{clearStored();held=null;scorch=[];resetGesture();particles=[];shots=[];fullAttackUntil=0;attackType=null;statusEl.textContent="Effects cleared. Make an action to trigger an attack."});
 setSelected("rasengan");
