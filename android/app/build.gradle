@@ -7,8 +7,8 @@ android {
         applicationId "com.mannegaurav.animeattack"
         minSdk 26
         targetSdk 34
-        versionCode 18
-        versionName "1.17"
+        versionCode 19
+        versionName "1.18"
     }
     // One fixed signing key, so every new build installs over the previous one.
     signingConfigs {
@@ -25,7 +25,7 @@ android {
 }
 
 tasks.register("copyWeb", Copy) {
-    from("../..") { include "index.html", "physics.js", "aura.js", "bow.js", "sensors.js", "vendor/**", "fx/**" }
+    from("../..") { include "index.html", "physics.js", "aura.js", "bow.js", "sensors.js", "worker.js", "vendor/**", "fx/**" }
     into(layout.buildDirectory.dir("web"))
 }
 preBuild.dependsOn "copyWeb"

@@ -107,8 +107,8 @@ let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 // Hidden performance panel: tap the logo 5 times. "Copy report" gives a text summary to send back.
 const G=id=>document.getElementById(id);
-const APP_VERSION="1.17";
-const perf={det:[],detAll:[],frames:0,detFrames:0,lost:0,hitch:0,slow:0,drawMs:[],log:[],on:false,delegate:"?",lastLoop:0,t1:performance.now(),n1:0,d1:0,fps:0,dfps:0,start:performance.now(),camFps:"?"};
+const APP_VERSION="1.18";
+const perf={lat:[],workerErr:"",det:[],detAll:[],frames:0,detFrames:0,lost:0,hitch:0,slow:0,drawMs:[],log:[],on:false,delegate:"?",lastLoop:0,t1:performance.now(),n1:0,d1:0,fps:0,dfps:0,start:performance.now(),camFps:"?"};
 const pushCap=(a,v,n=240)=>{a.push(v);if(a.length>n)a.shift()};
 const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0,pct=(a,q)=>a.length?[...a].sort((x,y)=>x-y)[Math.min(a.length-1,Math.floor(a.length*q))]:0;
 function perfFrame(now,drawMs){
@@ -129,6 +129,7 @@ function perfText(){
   `camera reports ${perf.camFps} fps   model: ${perf.delegate}`,
   `draw fps now ${perf.fps.toFixed(0)}  avg ${mean("fps").toFixed(1)}  hitches>50ms ${perf.hitch}  slow>33ms ${perf.slow}`,
   `detect fps now ${perf.dfps.toFixed(0)}  avg ${mean("dfps").toFixed(1)}`,
+  `tracking latency avg ${avg(perf.lat).toFixed(0)} ms  p95 ${pct(perf.lat,.95).toFixed(0)}  worker error: ${perf.workerErr||"none"}`,
   `detect ms avg ${avg(perf.det).toFixed(1)}  p95 ${pct(perf.det,.95).toFixed(1)}  max ${Math.max(0,...perf.det).toFixed(1)}`,
   `draw ms avg ${avg(perf.drawMs).toFixed(1)}  p95 ${pct(perf.drawMs,.95).toFixed(1)}`,
   `hand lost ${(100*perf.lost/Math.max(1,perf.detFrames)).toFixed(1)}% of ${perf.detFrames} frames`,
@@ -378,7 +379,13 @@ async function start(){
    say("Opening camera…");
    stream=await withTimeout(navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:800},height:{ideal:600},frameRate:{ideal:60}},audio:false}),30000,"Camera");
    video.srcObject=stream;await withTimeout(video.play(),10000,"Camera preview");
-   if(!landmarker){
+   if(!worker&&!landmarker){
+     say("Loading hand tracking… this can take a moment");
+     let wd=null;try{wd=localStorage.getItem("wdelegate")}catch(_){}
+     try{worker=await startWorker(wd||"CPU");perf.delegate="worker "+(wd||"CPU");wb={phase:wd?"done":"cpu",n:[],cpuAvg:0,old:null}}
+     catch(e){console.warn(e);perf.workerErr="init: "+(e.message||e);worker=null}
+   }
+   if(!worker&&!landmarker){
      say("Loading hand tracking… this can take a moment");
      ({FilesetResolver,HandLandmarker}=await import("./vendor/vision_bundle.js"));
      const vision=await FilesetResolver.forVisionTasks(new URL("./vendor/wasm",location.href).href);
@@ -407,6 +414,48 @@ document.addEventListener("visibilitychange",async()=>{
  catch(e){running=false;startScreen.style.display="";$("begin").disabled=false;say("Camera stopped. Tap to retry.")}
 });
 // One Euro filter: steady when the hand is still, quick to follow when it moves.
+let worker=null,workerBusy=false,busySince=0;
+const WMODEL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+function startWorker(delegate){
+ return new Promise((resolve,reject)=>{
+  let w;try{w=new Worker("./worker.js")}catch(e){return reject(e)}
+  const to=setTimeout(()=>{w.terminate();reject(new Error("hand tracking worker timed out"))},40000);
+  w.onmessage=e=>{const m=e.data;
+   if(m.type==="ready"){clearTimeout(to);resolve(w)}
+   else if(m.type==="error"&&m.fatal){clearTimeout(to);w.terminate();reject(new Error(m.message))}
+   else onWorkerMsg(w,m)};
+  w.onerror=ev=>{clearTimeout(to);reject(new Error(ev.message||"worker error"))};
+  w.postMessage({type:"init",delegate,bundle:new URL("./vendor/vision_bundle.js",location.href).href,wasm:new URL("./vendor/wasm",location.href).href,model:new URL("./vendor/hand_landmarker.task",location.href).href,fallbackModel:WMODEL});
+ });
+}
+function onWorkerMsg(w,m){
+ if(w!==worker)return;
+ workerBusy=false;
+ if(m.type==="error"){perf.workerErr=m.message;return}
+ if(m.type!=="result")return;
+ const tnow=performance.now();pushCap(perf.det,m.ms);pushCap(perf.lat,tnow-m.ts);perf.detFrames++;
+ if(!m.lm)perf.lost++;
+ handleHand(m.lm?m.lm.map(p=>({x:p[0],y:p[1],z:p[2]})):null,tnow);
+ wbench(m.ms);
+}
+// If the CPU is slow on this phone, try the GPU in a worker too and keep whichever is faster.
+let wb={phase:"done",n:[],cpuAvg:0,old:null};
+function wbench(ms){
+ if(wb.phase==="done"||wb.phase==="making")return;
+ wb.n.push(ms);if(wb.n.length<60)return;
+ const a=avg(wb.n.slice(10));wb.n=[];
+ if(wb.phase==="cpu"){
+   wb.cpuAvg=a;
+   if(a<60){wb.phase="done";try{localStorage.setItem("wdelegate","CPU")}catch(_){}return}
+   wb.phase="making";
+   startWorker("GPU").then(w=>{wb.old=worker;worker=w;workerBusy=false;perf.delegate="worker GPU (testing)";wb.phase="gpu"}).catch(()=>{wb.phase="done"});
+ }else if(wb.phase==="gpu"){
+   const gpu=a<wb.cpuAvg*.8;
+   if(gpu){wb.old.terminate();perf.delegate="worker GPU"}else{worker.terminate();worker=wb.old;perf.delegate="worker CPU"}
+   try{localStorage.setItem("wdelegate",gpu?"GPU":"CPU")}catch(_){}
+   wb.phase="done";workerBusy=false;perf.det.length=0;
+ }
+}
 let lmFilter=null,lastGoodAt=0,bench={phase:"done",t:[]},makeLandmarker=null,gpuLm=null;
 // Hand tracking on the phone's GPU can be slower than on the CPU, so time both once and keep the faster.
 function benchStep(ms){
@@ -435,14 +484,9 @@ function filterLandmarks(raw,now){
   }});
  lmFilter.t=now;return lmFilter.x.map(p=>({...p}));
 }
-function loop(){
- if(!running)return;
- if(video.readyState>=2 && video.currentTime!==lastVideoTime){
-   lastVideoTime=video.currentTime;
-   const td0=performance.now(),result=landmarker.detectForVideo(video,td0);
-   const tnow=performance.now();pushCap(perf.det,tnow-td0);perf.detFrames++;benchStep(tnow-td0);if(!result.landmarks?.length)perf.lost++;
-   if(result.landmarks?.length){
-     const lm=filterLandmarks(result.landmarks[0],tnow);lastGoodAt=tnow;
+function handleHand(raw,tnow){
+   if(raw){
+     const lm=filterLandmarks(raw,tnow);lastGoodAt=tnow;
      trackingEl.textContent="HAND DETECTED";
      analyze(lm);
      lastLandmarks=lm;lostAt=0;
@@ -458,6 +502,21 @@ function loop(){
      if(stored){aim=[];armed=false;pin=null;trigger2=null;statusEl.textContent="Attack locked. Show your hand to release it."}
      else if(performance.now()-lostAt>500)resetGesture();
    }
+}
+function loop(){
+ if(!running)return;
+ if(worker){
+   if(workerBusy&&performance.now()-busySince>3000)workerBusy=false;
+   if(!workerBusy&&video.readyState>=2&&video.currentTime!==lastVideoTime){
+     lastVideoTime=video.currentTime;workerBusy=true;busySince=performance.now();
+     const ts=performance.now(),w0=worker;
+     createImageBitmap(video).then(bmp=>{if(worker===w0)w0.postMessage({type:"frame",bitmap:bmp,ts},[bmp]);else bmp.close()}).catch(()=>{workerBusy=false});
+   }
+ }else if(landmarker&&video.readyState>=2 && video.currentTime!==lastVideoTime){
+   lastVideoTime=video.currentTime;
+   const td0=performance.now(),result=landmarker.detectForVideo(video,td0);
+   const tnow=performance.now();pushCap(perf.det,tnow-td0);perf.detFrames++;benchStep(tnow-td0);if(!result.landmarks?.length)perf.lost++;
+   handleHand(result.landmarks?.[0]||null,tnow);
  }
  {const t0=performance.now();drawEffects();perfFrame(performance.now(),performance.now()-t0)}requestAnimationFrame(loop);
 }
