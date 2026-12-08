@@ -107,7 +107,7 @@ let FilesetResolver, HandLandmarker, starting=false;
 const video=document.querySelector("#cam"), canvas=document.querySelector("#fx"), ctx=canvas.getContext("2d");
 // Hidden performance panel: tap the logo 5 times. "Copy report" gives a text summary to send back.
 const G=id=>document.getElementById(id);
-const APP_VERSION="1.18";
+const APP_VERSION="1.19";
 const perf={lat:[],workerErr:"",det:[],detAll:[],frames:0,detFrames:0,lost:0,hitch:0,slow:0,drawMs:[],log:[],on:false,delegate:"?",lastLoop:0,t1:performance.now(),n1:0,d1:0,fps:0,dfps:0,start:performance.now(),camFps:"?"};
 const pushCap=(a,v,n=240)=>{a.push(v);if(a.length>n)a.shift()};
 const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0,pct=(a,q)=>a.length?[...a].sort((x,y)=>x-y)[Math.min(a.length-1,Math.floor(a.length*q))]:0;
@@ -224,7 +224,7 @@ function storedStep(lm){
  const now=performance.now();
  if(now-storedAt<600){statusEl.textContent="100%! LOCKED. Now turn your hand over.";return}
  const folded=[12,16,20].filter(i=>!fingerUp(lm,i)).length>=2,bend=pinchRatio(lm);
- const t=trigger2||(trigger2={since:0,dir:null,cocked:0,lost:0,back:false,straight:0,base:null});
+ const t=trigger2||(trigger2={since:0,dir:null,ang:null,hist:[],cocked:0,lost:0,back:false,straight:0,base:null});
  // Learn how straight this hand's index finger naturally is, so a slightly curled finger still works.
  if(!t.cocked)t.open=t.open==null?bend:Math.max(bend,t.open*.996);
  const open=Math.max(.5,t.open||0),cockAt=.65*open,fireBelow=.4*open;
@@ -242,17 +242,31 @@ function storedStep(lm){
    if(now-t.cocked>3000||(bend>open*.9&&now-t.cocked>500)){t.cocked=0}
    statusEl.textContent="Pinch held! Touch thumb and index together to FIRE.";return;
  }
- if(bend<cockAt&&pin){t.cocked=now;t.straight=0;return}
+ if(bend<cockAt&&pin){
+   // the finger drifts a little as the thumb comes in, so aim where it was a moment ago
+   const old=(t.hist||[]).filter(h=>now-h.t>=150).pop()||(t.hist||[])[0];
+   if(old)pin={at:{...old.at}};
+   t.cocked=now;t.straight=0;return
+ }
  if(bend>.7*open){
-   const a=toScreen(lm[5]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
-   const x=b.x-a.x,y=b.y-a.y,n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.3;
-   const d=short?{x:0,y:0}:{x:x/n,y:y/n};
-   t.dir=t.dir?{x:t.dir.x*.65+d.x*.35,y:t.dir.y*.65+d.y*.35}:d;
-   const len=Math.hypot(t.dir.x,t.dir.y),k=len>.5?reach/len:0;
+   // Direction of the finger from several points along it: knuckle to tip, and the last two joints to tip.
+   const a=toScreen(lm[5]),a2=toScreen(lm[6]),b=toScreen(lm[8]),w=toScreen(lm[0]),m=toScreen(lm[9]);
+   const x=(b.x-a.x)+.7*(b.x-a2.x),y=(b.y-a.y)+.7*(b.y-a2.y),n=Math.hypot(x,y),short=n<Math.hypot(m.x-w.x,m.y-w.y)*.38;
+   // Pointing straight at the camera gives no usable direction: keep the last aim instead of snapping to the centre.
+   if(!short){
+     const th=Math.atan2(y,x);
+     if(t.ang==null)t.ang=th;
+     else{const dth=((th-t.ang+3*Math.PI)%(2*Math.PI))-Math.PI;
+       // heavy smoothing while the finger is still, quick response when it is turning
+       t.ang+=dth*Math.min(.9,.22+Math.abs(dth)*3)}
+     t.dir={x:Math.cos(t.ang),y:Math.sin(t.ang)};
+   }
+   const len=t.dir?Math.hypot(t.dir.x,t.dir.y):0,k=len>.5?reach/len:0;
    // Shorten the aim, never bend it, if it would leave the screen.
    const ux=t.dir.x*k,uy=t.dir.y*k,fit=(v,p,max)=>v>0?(max-12-p)/v:v<0?(12-p)/v:1;
    const q=Math.max(0,Math.min(1,fit(ux,from.x,innerWidth),fit(uy,from.y,innerHeight)));
    pin={at:k?{x:from.x+ux*q,y:from.y+uy*q}:{x:innerWidth/2,y:innerHeight*.42}};
+   (t.hist||(t.hist=[])).push({t:now,at:{...pin.at}});if(t.hist.length>14)t.hist.shift();
  }
  statusEl.textContent="Aiming. Pinch thumb and index together to fire.";
 }
